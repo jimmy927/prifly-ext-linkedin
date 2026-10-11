@@ -32,6 +32,7 @@ import {
 } from "./failure";
 import { recentSend, recordSend, sendHash } from "./guard";
 import { type HelperApi, type HelperRequest, type HelperResponse, isResponse } from "./helper";
+import { conversationUrn, recipientOf, vanityFrom } from "./ids";
 import { allow, type LimitedKind, type LimitSettings, SITE, wouldAllow } from "./pace";
 import {
   availability,
@@ -84,23 +85,6 @@ export type SendArgs = {
 };
 
 const PAGE_SIZE = 10;
-
-/** A vanity name out of a profile url, or the text as given. */
-export function vanityFrom(urlOrVanity: string): string {
-  const match = /\/in\/([^/?#]+)/.exec(urlOrVanity);
-  const raw = (match?.[1] ?? urlOrVanity).trim();
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    // A malformed %-escape: keep the text as it is, the way extract.ts does.
-    return raw;
-  }
-}
-
-/** The bare thread id of a thread id or a full `urn:li:msg_conversation:(<mailbox>,<id>)`. */
-export function threadIdOf(thread: string): string {
-  return /^urn:li:msg_conversation:\(.*,([^,)]+)\)$/.exec(thread)?.[1] ?? thread;
-}
 
 function jsonOf(response: HelperResponse): unknown {
   try {
@@ -514,16 +498,5 @@ export class LinkedIn {
   }
 }
 
-/** The full conversation urn of a thread id; a full urn is passed through. */
-export function conversationUrn(me: Me, threadId: string): string {
-  return threadId.startsWith("urn:li:msg_conversation:")
-    ? threadId
-    : `urn:li:msg_conversation:(${me.mailboxUrn},${threadId})`;
-}
-
-/** What a send's duplicate guard hashes: the bare thread id, so a thread id and its full urn are one recipient. */
-function recipientOf(args: SendArgs): string {
-  return args.thread !== undefined ? threadIdOf(args.thread) : (args.profileUrn ?? "");
-}
-
+export { conversationUrn, threadIdOf, vanityFrom } from "./ids";
 export type { IdKind };

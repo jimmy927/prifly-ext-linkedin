@@ -145,7 +145,8 @@ async function namesOn(
 ): Promise<{ names: string[]; signedOut: boolean }> {
   const tab: HelperTab = await helper.tab(url, { match: "exact", active: false });
   const { value } = await helper.run(tab, RESOURCES_CODE, { waitFor: { selector: "main" } });
-  const record = typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
+  const record =
+    typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
   const list = Array.isArray(value) ? value : (record as { names?: unknown } | null)?.names;
   const href = (record as { href?: unknown } | null)?.href;
   return {
