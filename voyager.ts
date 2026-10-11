@@ -135,9 +135,9 @@ export type SendArgs = SendTarget & {
 /**
  * `POST voyagerMessagingDashMessengerMessages?action=createMessage`, a plain
  * MESSAGE: no InMail, no attachments. To a profile it is ODI's body
- * (`recipes/message.py`) with `hostRecipientUrns`; into an existing
- * conversation, which ODI never sends to, the same `message` carries
- * `conversationUrn` and there is no `hostRecipientUrns`.
+ * (`recipes/message.py`) with `hostRecipientUrns`, also for a reply in a 1:1
+ * thread; into a group thread, which ODI never sends to, the same `message`
+ * carries `conversationUrn` (unverified) and there is no `hostRecipientUrns`.
  */
 export function sendMessage(
   args: SendArgs,
@@ -157,6 +157,8 @@ export function sendMessage(
   if (args.conversationUrn === undefined) {
     payload["hostRecipientUrns"] = [args.recipientProfileUrn];
   } else {
+    // UNVERIFIED against LinkedIn: ODI never sends this form. Used only for
+    // group threads (see send-target.ts); a 1:1 reply uses hostRecipientUrns.
     message["conversationUrn"] = args.conversationUrn;
   }
   return {

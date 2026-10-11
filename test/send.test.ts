@@ -5,6 +5,7 @@ import { rig } from "./util";
 
 const THREAD = "2-FakeBlob0001AAAAAAAAAAAAAAAAAAAAAAAA";
 const MAILBOX = "urn:li:fsd_profile:ACoAAFakeProfile0001AAAAAAAAAAAAAAAAAAA";
+const SOFIA = "urn:li:fsd_profile:ACoAAFakeProfile0020AAAAAAAAAAAAAAAAAAA";
 const isSend = (url: string) => url.includes("action=createMessage");
 
 test("send posts the message with ODI's headers, retry never, and records it as sent", async () => {
@@ -32,7 +33,9 @@ test("send posts the message with ODI's headers, retry never, and records it as 
     retry: "never",
   });
   const body = JSON.parse(sent?.request.body ?? "{}");
-  expect(body.message.conversationUrn).toBe(`urn:li:msg_conversation:(${MAILBOX},${THREAD})`);
+  // A 1:1 reply is ODI's form: the other person's profile urn in hostRecipientUrns.
+  expect(body.message.conversationUrn).toBeUndefined();
+  expect(body.hostRecipientUrns).toEqual([SOFIA]);
   expect(body.message.body.text).toBe("Hello Sofia");
   expect(body.mailboxUrn).toBe(MAILBOX);
   expect(store.read("sent").entries).toMatchObject([
@@ -42,6 +45,23 @@ test("send posts the message with ODI's headers, retry never, and records it as 
       detail: "urn:li:messagingMessage:2-FakeSent0001",
     },
   ]);
+});
+
+test("a 1:1 reply produces ODI's exact body (recipes/message.py, MESSAGE)", async () => {
+  const { client, fake } = rig();
+  await client.send({ thread: THREAD, text: "Hello Sofia" });
+  const sent = fake.fetches.find((each) => isSend(each.request.url));
+  expect(JSON.parse(sent?.request.body ?? "{}")).toEqual({
+    message: {
+      body: { attributes: [], text: "Hello Sofia" },
+      originToken: "aaaaaaaa-0000-4000-8000-000000000000",
+      renderContentUnions: [],
+    },
+    mailboxUrn: MAILBOX,
+    trackingId: "bbbbbbbb-0000-40",
+    dedupeByClientGeneratedToken: false,
+    hostRecipientUrns: [SOFIA],
+  });
 });
 
 test("send to a profile addresses hostRecipientUrns", async () => {
@@ -89,9 +109,12 @@ test("the same text to the same thread is refused for 12 hours, with no fetch", 
   expect(fake.fetches).toHaveLength(before);
   // Another thread, or another text, is fine.
   time.advance(61_000);
-  expect(await client.send({ thread: "2-FakeBlob0002AAAAAAAAAAAAAAAAAAAAAAAA", text: "Are you free on Thursday?" })).toMatchObject(
-    { ok: true },
-  );
+  expect(
+    await client.send({
+      thread: "2-FakeBlob0002AAAAAAAAAAAAAAAAAAAAAAAA",
+      text: "Are you free on Thursday?",
+    }),
+  ).toMatchObject({ ok: true });
   time.advance(61_000);
   expect(await client.send({ thread: THREAD, text: "Or Friday?" })).toMatchObject({ ok: true });
   // After the window it may go again.
@@ -113,7 +136,7 @@ test("sendRefusal tells the tool about a duplicate before it shows a draft", asy
 
 test("an unknown answer is recorded as unknown and never retried", async () => {
   const { client, fake, store, time } = rig();
-  await client.me();
+  await client.conversations();
   fake.queue(UNKNOWN, 3);
   const result = await client.send({ thread: THREAD, text: "Hello" });
   expect(result).toMatchObject({ ok: false, reason: "unknown" });
@@ -131,7 +154,7 @@ test("an unknown answer is recorded as unknown and never retried", async () => {
 
 test("a send whose Helper call throws is unknown too", async () => {
   const { client, fake, store } = rig();
-  await client.me();
+  await client.conversations();
   fake.queue({ throws: "socket closed" });
   expect(await client.send({ thread: THREAD, text: "Hello" })).toMatchObject({
     ok: false,
@@ -142,7 +165,7 @@ test("a send whose Helper call throws is unknown too", async () => {
 
 test("a send LinkedIn refused is failed, and may be tried again", async () => {
   const { client, fake, store, time } = rig();
-  await client.me();
+  await client.conversations();
   fake.queue({ status: 500, body: "" });
   expect(await client.send({ thread: THREAD, text: "Hello" })).toMatchObject({
     ok: false,
