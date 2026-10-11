@@ -1,0 +1,132 @@
+/**
+ * What the extension shows: one chip in the status bar, always the same
+ * `key` so it stays in its place and only its text and tone change, and a
+ * chip on the banner of each session that was started from a thread.
+ * `refresh` draws both again, and says so once when the session has just
+ * died.
+ */
+
+import type { Decoration } from "@prifly/extension-api";
+import { type Ctx, helperState, LOGIN_URL } from "./context";
+import { namesOf } from "./format";
+import { cachedConversations, findCached, newMessages, threadEntry } from "./inbox";
+
+export const STATUS_KEY = "status";
+export const LAUNCH_ID = "conversation";
+
+const OFFLINE_LABEL = {
+  "not-installed": "LinkedIn: Helper not installed",
+  "needs-pairing": "LinkedIn: Helper needs pairing",
+  offline: "LinkedIn: Helper offline",
+} as const;
+
+export const SIGN_IN_LABEL = "Sign in to LinkedIn in your browser";
+
+/** The number of conversations with something unread. */
+export function unreadCount(ctx: Ctx): number {
+  return cachedConversations(ctx).filter((each) => each.unread > 0).length;
+}
+
+export const CHECK_NOW = { id: "check-now", label: "Check for new messages now" };
+
+export function statusChip(ctx: Ctx): Decoration {
+  const base = { key: STATUS_KEY, icon: "link", launcher: LAUNCH_ID } as const;
+  const state = helperState(ctx);
+  if (state !== "connected") {
+    return {
+      ...base,
+      label: OFFLINE_LABEL[state],
+      tone: "warning",
+      details: [
+        "The prifly Helper reaches LinkedIn through your own browser.",
+        "Settings → Browser Helper",
+      ],
+    };
+  }
+  const blocked = ctx.client?.blocked() ?? null;
+  if (blocked?.reason === "dead") {
+    return {
+      ...base,
+      label: SIGN_IN_LABEL,
+      tone: "warning",
+      details: ["LinkedIn signed you out, so nothing is read or sent until you sign in again."],
+      url: LOGIN_URL,
+    };
+  }
+  if (blocked?.reason === "rate-limited") {
+    return {
+      ...base,
+      label: "LinkedIn: paused",
+      tone: "warning",
+      details: ["LinkedIn answered 429 (too many requests); calls are paused for 12 hours."],
+    };
+  }
+  const unread = unreadCount(ctx);
+  return {
+    ...base,
+    label: `LinkedIn · ${unread} unread`,
+    tone: unread > 0 ? "info" : "muted",
+    details: [`${cachedConversations(ctx).length} conversations in the last read`],
+    actions: [CHECK_NOW],
+  };
+}
+
+/** A session's title when prifly knows the session, else null. */
+export function sessionTitle(ctx: Ctx, id: string): string | null {
+  const api = ctx.api;
+  if (api.features?.includes("session-lookup") === true && typeof api.session === "function") {
+    return api.session(id)?.title ?? null;
+  }
+  return api.sessions().find((session) => session.id === id)?.title ?? null;
+}
+
+function chipFor(ctx: Ctx, threadId: string): Decoration {
+  const conversation = findCached(ctx, threadId);
+  const name =
+    threadEntry(ctx, threadId)?.name ?? (conversation ? namesOf(conversation) : "thread");
+  const fresh = newMessages(ctx, threadId).length;
+  return {
+    key: threadId,
+    icon: "link",
+    label: `LinkedIn: ${name} · ${fresh} new`,
+    tone: fresh > 0 ? "info" : "muted",
+    details: [
+      `The LinkedIn conversation with ${name}`,
+      fresh > 0 ? `${fresh} new from them since the session was given the thread` : "Nothing new",
+    ],
+    launcher: LAUNCH_ID,
+    actions: [
+      { id: "open-thread", label: "Open thread in the browser" },
+      {
+        id: "bring-new",
+        label: "Bring new messages into this session",
+        disabled: fresh === 0,
+      },
+    ],
+  };
+}
+
+/** Both chips and the board's glow, drawn from what is in hand now. Notifies once when the session dies. */
+export function refresh(ctx: Ctx): void {
+  const bySession: Record<string, Decoration[]> = {};
+  for (const [threadId, sessionId] of Object.entries(ctx.store.read("sessions"))) {
+    if (sessionTitle(ctx, sessionId) === null) continue;
+    bySession[sessionId] = [...(bySession[sessionId] ?? []), chipFor(ctx, threadId)];
+  }
+  ctx.api.show(bySession, [statusChip(ctx)]);
+  const unread = unreadCount(ctx);
+  ctx.api.flag(
+    LAUNCH_ID,
+    unread > 0 ? { tone: "info", hint: `${unread} unread LinkedIn conversations` } : null,
+  );
+  const dead = ctx.client?.blocked()?.reason === "dead";
+  if (dead && !ctx.deadSeen) {
+    ctx.api.notify(
+      `LinkedIn signed you out. ${SIGN_IN_LABEL}; prifly checks again every 30 minutes.`,
+      {
+        tone: "warning",
+      },
+    );
+  }
+  ctx.deadSeen = dead;
+}

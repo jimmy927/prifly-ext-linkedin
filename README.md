@@ -1,70 +1,59 @@
-# prifly-ext-template
+# prifly-ext-linkedin
 
-A minimal prifly extension to start a plugin from: one MCP tool that uses a
-connected account, one launch board, one panel, and tests of each against a
-fake `api`.
+Your LinkedIn inbox in prifly. It reads your own LinkedIn (messages, the people
+in them, their profiles) through your signed-in browser, and sends a reply only
+after you approve the draft.
 
-## Start a plugin from it
+**It needs the prifly Helper**, the browser extension that runs this plugin's
+requests inside your own signed-in browser. Install it and pair it with prifly
+in Settings → Browser Helper. Without it the launcher shows one row, "Set up
+the prifly Helper", and the status bar says "LinkedIn: Helper not installed".
+There is no LinkedIn app to register and no password or token to give anyone.
 
-1. Copy the folder to a repository of its own, beside your prifly checkout:
+## What you get
 
-   ```sh
-   cp -r ~/src/prifly/templates/prifly-ext-template ~/src/prifly-ext-<name>
-   cd ~/src/prifly-ext-<name> && git init -b main
-   ```
+- **A launcher, "From a LinkedIn conversation…"**: your inbox as a board with
+  the columns Unread, Your turn, Their turn and Older (no activity in 14 days).
+  Picking a thread fills the New session form with the whole conversation, who
+  it is with and the thread's address. The session carries a chip,
+  "LinkedIn: Name · N new", whose menu opens the thread in your browser and,
+  only when you pick it, brings the new messages into the session.
+- **Six tools** for every session: `linkedin_me`, `linkedin_my_conversations`,
+  `linkedin_thread`, `linkedin_search_people`, `linkedin_profile` and
+  `linkedin_send_message`. A send shows you the draft in a dialog, which you
+  may edit; nothing goes until you confirm. The same text to the same person
+  is refused for 12 hours.
+- **A status-bar chip** in one fixed place: "LinkedIn · N unread", or the
+  reason nothing is happening ("Helper offline", "needs pairing", "not
+  installed", "Sign in to LinkedIn in your browser").
 
-2. Rename it: `id`, `name` and `description` in `prifly-extension.json`,
-   `name` in `package.json`, and the tool's `template_` prefix in
-   `whoami-tool.ts` (a tool name must be unique across every extension).
+## Staying on the safe side of LinkedIn
 
-3. Get the types. They come from `@prifly/extension-api`, prifly's
-   `packages/extension-api`. Until it is published, link it once per machine
-   from your prifly checkout, then install:
+One LinkedIn call at a time, at least 25 s apart and at most 60 an hour. The
+inbox is read every 5 minutes (setting), only between your active hours and
+only one page, plus the threads that changed (at most 10 a poll). Profile
+views (10 a day) and searches (20 a day) are capped by settings. The first
+sign-out answer (401, 403, 999 or a redirect to a login or checkpoint page)
+stops every call until a `/me` check succeeds; it is repeated every 30
+minutes, or when you pick the sign-in row on the board.
 
-   ```sh
-   (cd ~/src/prifly/packages/extension-api && bun link)
-   bun install
-   ```
-
-   Once it is on npm, replace `"link:@prifly/extension-api"` in
-   `package.json` with its version.
-
-4. Commit `bun.lock`. prifly installs a cloned extension's dependencies
-   itself, with `bun install --frozen-lockfile --production --ignore-scripts`,
-   when it clones it and when an update moves it: what the code imports at
-   run time goes under `dependencies`, tooling under `devDependencies`, and
-   the lock must match `package.json`. Install scripts (`postinstall` and the
-   like, yours and your dependencies') are never run, so pick dependencies
-   that work without them.
-
-5. Try it in prifly: link the folder into the extensions folder and enable it
-   in the Extensions dialog.
-
-   ```sh
-   ln -s ~/src/prifly-ext-<name> ~/.local/share/prifly/extensions/<name>
-   ```
-
-   A linked extension is your own checkout: prifly never updates it or
-   installs into it.
-
-## Checks
-
-`bun test`, `bun run typecheck` and `bun run check` (biome: 500 lines per
-file, 120 per function, cognitive complexity 15, no `any`, no `!`).
-
-## What is where
+## Where things are
 
 | File | What it is |
 |---|---|
-| `prifly-extension.json` | The manifest: `connections` (the accounts it uses and why), a `launch`er and a `panel` |
-| `index.ts` | What prifly imports: `activate(api)` registers the tool; `choices`, `launch` and `panel` answer the launcher and the panel |
-| `whoami-tool.ts` | The MCP tool, `mcp__prifly__template_whoami`: calls Microsoft Graph through `api.connections.fetch`, so prifly holds the token |
-| `things.ts` | The board's items and the session a picked one starts |
-| `panel/` | The panel's page; it fetches `api/things`, answered by `panel` in `index.ts` |
-| `test/fake-api.ts` | A fake `api` that records what the extension shows, logs and registers, and a fake `api.connections` over a fake token endpoint — copy it as it is |
-| `test/index.test.ts` | Tests of the tool, the launcher and the panel against the fakes |
+| `prifly-extension.json` | Manifest: the Helper site, the launcher, the settings |
+| `index.ts` | What prifly imports: `activate` and the launcher hooks |
+| `runtime.ts`, `context.ts` | Wiring, and what the parts share (api, client, store, settings, clock) |
+| `tools.ts`, `send-tool.ts`, `tool-kit.ts` | The six tools |
+| `poller.ts` | The timed inbox read, `pollNow()` and the dead-session re-check |
+| `board.ts`, `launch-prompt.ts` | The board, a thread opened whole, the launch prompt |
+| `chips.ts` | The status-bar chip and the session chips |
+| `inbox.ts`, `profiles.ts`, `format.ts` | The cached inbox and threads, kept profiles, plain formatting |
+| `client.ts` and its neighbours | The LinkedIn client: recipes, parsing, pacing, the dead-session rule, the send guard |
+| `helper.ts` | The only module that touches `api.helper` |
 
-Import prifly's types with `import type`: they are erased, so the host never
-needs the package to run the extension. Everything added to the api after
-its first version is optional (`api.tools?.register`, `api.connections?.list`):
-call it that way, and the extension still loads on an older prifly.
+## Checks
+
+`bun test test/`, `bun run typecheck` and `bun run check`. The tests run
+against a fake Helper (`test/fake-helper.ts`) that answers from scrubbed
+recordings in `test/replies/`, and a fake api (`test/fake-api.ts`).

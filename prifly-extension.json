@@ -4,30 +4,63 @@
   "description": "Your LinkedIn in prifly, read through the prifly Helper in your own signed-in browser: start a session from a conversation, read threads and profiles, search people, and send a reply only after you approve the draft.",
   "version": "0.1.0",
   "main": "index.ts",
-  "connections": [
-    {
-      "provider": "microsoft",
-      "scopes": ["User.Read"],
-      "why": "Reads your name, to show which account the template's tool uses."
-    }
-  ],
+  "prompt": "prompt.md",
+  "helper": {
+    "sites": ["www.linkedin.com"],
+    "why": "Reads your LinkedIn messages, the people in them and their profiles, and sends a reply you approved, through your own signed-in browser."
+  },
   "launch": [
     {
-      "id": "things",
-      "label": "Template things",
-      "icon": "box",
-      "description": "Start a session from one of the template's things",
-      "searchPlaceholder": "Search things"
+      "id": "conversation",
+      "label": "From a LinkedIn conversation…",
+      "icon": "linkedin",
+      "description": "Your inbox as a board: Unread, Your turn, Their turn and Older. The session starts knowing the whole thread and who it is with.",
+      "searchPlaceholder": "Filter by name, headline or message…"
     }
   ],
-  "panels": [
+  "settings": [
     {
-      "id": "things",
-      "label": "Template",
-      "icon": "box",
-      "description": "The template's things, in a window of its own",
-      "folder": "panel",
-      "page": "index.html"
+      "id": "activeFrom",
+      "label": "Check the inbox from (hour)",
+      "description": "The inbox is only read between these hours of your day.",
+      "type": "number",
+      "default": 8,
+      "min": 0,
+      "max": 23
+    },
+    {
+      "id": "activeTo",
+      "label": "Check the inbox until (hour)",
+      "type": "number",
+      "default": 22,
+      "min": 0,
+      "max": 24
+    },
+    {
+      "id": "pollMinutes",
+      "label": "Check the inbox every (minutes)",
+      "description": "At least 5: LinkedIn is your real account.",
+      "type": "number",
+      "default": 5,
+      "min": 5,
+      "max": 120
+    },
+    {
+      "id": "profileViewsPerDay",
+      "label": "Profile views a day",
+      "description": "The most profiles the session may open in a day.",
+      "type": "number",
+      "default": 10,
+      "min": 1,
+      "max": 30
+    },
+    {
+      "id": "searchesPerDay",
+      "label": "People searches a day",
+      "type": "number",
+      "default": 20,
+      "min": 1,
+      "max": 50
     }
   ]
 }

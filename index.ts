@@ -1,39 +1,72 @@
 /**
- * The template extension: what prifly imports. `activate` is given the api
- * and registers the extension's MCP tool; the other exports answer the
- * launcher (`choices`, `launch`) and the panel (`panel`) the manifest
- * declares. Types come from `@prifly/extension-api` with `import type`, so
- * nothing of it is loaded at run time.
+ * Your LinkedIn inbox, in prifly, through the prifly Helper.
+ *
+ * `activate` sets the pacing, registers the six `linkedin_*` tools, starts the
+ * poller and draws the status-bar chip; the other exports answer the launcher
+ * "From a LinkedIn conversation…" (`choices`, `open`, `launch`, `launched`)
+ * and the chips' menus (`action`). Types come from `@prifly/extension-api`
+ * with `import type`, so nothing of it is loaded at run time.
  */
 
-import type { ExtensionApi, Launch, LaunchBoard, PanelRequest } from "@prifly/extension-api";
-import { board, launchOf, THINGS } from "./things";
-import { whoAmITool } from "./whoami-tool";
+import type {
+  ActionPicked,
+  ExtensionApi,
+  Launch,
+  LaunchBoard,
+  LaunchChoice,
+  LaunchItem,
+} from "@prifly/extension-api";
+import * as board from "./board";
+import type { Ctx } from "./context";
+import { start } from "./runtime";
 
-let api: ExtensionApi | null = null;
+let current: Ctx | null = null;
+
+function here(): Ctx {
+  if (current === null) throw new Error("The LinkedIn extension is not running.");
+  return current;
+}
 
 export function activate(given: ExtensionApi): () => void {
-  api = given;
-  // Absent on an older prifly: optional, like every part added after the first version.
-  given.tools?.register([whoAmITool(() => api?.connections)]);
-  given.log("activated", { things: THINGS.length });
+  const running = start(given);
+  current = running.ctx;
+  given.log("activated");
   return () => {
-    api = null;
+    running.dispose();
+    current = null;
   };
 }
 
-/** The launcher `things`: its board, narrowed by what the reader typed. */
-export function choices(_launchId: string, query: string): LaunchBoard {
-  return board(query);
+/** The board, from the poller's cache; a plain list while the Helper or the session is not ready. */
+export function choices(_launchId: string, query: string): LaunchChoice[] | LaunchBoard {
+  return board.choices(here(), query);
 }
 
-/** The session a picked thing starts. */
-export function launch(_launchId: string, key: string, input: string): Launch {
-  return launchOf(key, input);
+/** One thread, read whole. */
+export function open(_launchId: string, key: string): Promise<LaunchItem> {
+  return board.open(here(), key);
 }
 
-/** What the panel's page asks for at `api/<path>`; answered as JSON. */
-export function panel(_panelId: string, request: PanelRequest): unknown {
-  if (request.path === "things") return { things: THINGS };
-  throw new Error(`Nothing at api/${request.path}`);
+/** The session a picked thread starts, or the step a board row takes. */
+export function launch(
+  _launchId: string,
+  key: string,
+  input: string,
+  how?: { again: boolean },
+): Promise<Launch> {
+  return board.launch(here(), key, input, how);
+}
+
+/** The session that launch became. */
+export function launched(_launchId: string, key: string, sessionId: string): void {
+  board.launched(here(), key, sessionId);
+}
+
+/** An item of a chip's menu, by the chip's key. */
+export function action(
+  key: string,
+  actionId: string,
+  picked?: ActionPicked,
+): Promise<string | undefined> {
+  return board.action(here(), key, actionId, picked);
 }

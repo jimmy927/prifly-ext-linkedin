@@ -9,7 +9,7 @@
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Conversation, Me } from "./extract";
+import type { Conversation, Me, Message, ProfileCard } from "./extract";
 
 /** Calls counted today, and when the last of a rate-limited kind went out. */
 export type Ledger = {
@@ -43,6 +43,16 @@ export type CacheFile = { fetchedAt: number; conversations: Conversation[]; me?:
 /** thread id to the session that was started from it. */
 export type SessionsFile = Record<string, string>;
 
+/**
+ * What the poller last read of one thread: the messages as of `at` (the
+ * conversation's `lastAt` then), the name of the person for a session's chip,
+ * and `seenAt`, the time of the last message a session was given.
+ */
+export type ThreadEntry = { at: number; messages: Message[]; name?: string; seenAt?: number };
+
+/** Profiles read lately, by vanity name, so a person is not asked for twice in 7 days. */
+export type ProfilesFile = Record<string, { at: number; card: ProfileCard }>;
+
 export type Files = {
   ledger: Ledger;
   sent: { entries: SentEntry[] };
@@ -50,6 +60,8 @@ export type Files = {
   "query-ids": QueryIdsFile | null;
   cache: CacheFile;
   sessions: SessionsFile;
+  threads: Record<string, ThreadEntry>;
+  profiles: ProfilesFile;
 };
 
 function defaults(): Files {
@@ -60,6 +72,8 @@ function defaults(): Files {
     "query-ids": null,
     cache: { fetchedAt: 0, conversations: [] },
     sessions: {},
+    threads: {},
+    profiles: {},
   };
 }
 
