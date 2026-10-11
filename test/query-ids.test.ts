@@ -77,7 +77,11 @@ test("captureIds opens both pages, reads their GraphQL requests and saves the id
   const fake = capturingHelper();
   const store = tempStore();
   const captured = await captureIds(fake.api, store, NOON);
-  expect(captured).toEqual({ found: { search: SEARCH_ID, profile: PROFILE_ID }, error: null });
+  expect(captured).toEqual({
+    found: { search: SEARCH_ID, profile: PROFILE_ID },
+    error: null,
+    signedOut: false,
+  });
   expect(fake.tabs.map((each) => each.url)).toEqual([SEARCH_CAPTURE_URL, PROFILE_CAPTURE_URL]);
   expect(SEARCH_CAPTURE_URL).toBe(
     "https://www.linkedin.com/search/results/people/?keywords=engineer",
@@ -105,7 +109,7 @@ test("captureIds keeps what it found when the second page fails", async () => {
   });
   const store = tempStore();
   const captured = await captureIds(fake.api, store, NOON);
-  expect(captured).toEqual({ found: { search: SEARCH_ID }, error: "tab closed" });
+  expect(captured).toEqual({ found: { search: SEARCH_ID }, error: "tab closed", signedOut: false });
   expect(store.read("query-ids")?.search.id).toBe(SEARCH_ID);
   expect(store.read("query-ids")?.profile).toEqual(SHIPPED.profile);
 });
