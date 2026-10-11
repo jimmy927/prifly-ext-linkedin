@@ -26,12 +26,13 @@ import {
   type Failure,
   fail,
   type Result,
+  UNKNOWN_READ,
   UNKNOWN_SENT,
   unavailable,
 } from "./failure";
 import { recentSend, recordSend, sendHash } from "./guard";
 import { type HelperApi, type HelperRequest, type HelperResponse, isResponse } from "./helper";
-import { allow, type LimitedKind, type LimitSettings, SITE } from "./pace";
+import { allow, type LimitedKind, type LimitSettings, SITE, wouldAllow } from "./pace";
 import {
   availability,
   type IdKind,
@@ -47,12 +48,20 @@ import {
   clearDead,
   isBlocked,
   isDeadUrl,
+  isPaused,
   markDead,
   record,
 } from "./session";
 import type { StateStore } from "./state";
 
-export { type Failure, type FailureReason, fail, type Result, UNKNOWN_SENT } from "./failure";
+export {
+  type Failure,
+  type FailureReason,
+  fail,
+  type Result,
+  UNKNOWN_READ,
+  UNKNOWN_SENT,
+} from "./failure";
 
 import * as voyager from "./voyager";
 
@@ -79,7 +88,18 @@ const PAGE_SIZE = 10;
 /** A vanity name out of a profile url, or the text as given. */
 export function vanityFrom(urlOrVanity: string): string {
   const match = /\/in\/([^/?#]+)/.exec(urlOrVanity);
-  return decodeURIComponent((match?.[1] ?? urlOrVanity).trim());
+  const raw = (match?.[1] ?? urlOrVanity).trim();
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    // A malformed %-escape: keep the text as it is, the way extract.ts does.
+    return raw;
+  }
+}
+
+/** The bare thread id of a thread id or a full `urn:li:msg_conversation:(<mailbox>,<id>)`. */
+export function threadIdOf(thread: string): string {
+  return /^urn:li:msg_conversation:\(.*,([^,)]+)\)$/.exec(thread)?.[1] ?? thread;
 }
 
 function jsonOf(response: HelperResponse): unknown {
@@ -121,9 +141,9 @@ export class LinkedIn {
     recipe: voyager.Recipe,
     options: { ignoreDead?: boolean } = {},
   ): Promise<Result<HelperResponse>> {
-    const blocked = this.blocked();
-    if (blocked !== null && !(options.ignoreDead === true && blocked.reason === "dead"))
-      return blockedFailure(blocked, this.now());
+    // A recovery check may go out although the session is marked dead, but never during a 429 pause.
+    const blocked = options.ignoreDead === true ? isPaused(this.store, this.now()) : this.blocked();
+    if (blocked !== null) return blockedFailure(blocked, this.now());
     if (this.helper.status().state !== "connected") {
       return fail("offline", "The prifly Helper is not connected to a browser.");
     }
@@ -141,7 +161,7 @@ export class LinkedIn {
       retry,
     );
     if (!sent.ok) return sent;
-    return this.judge(sent.value);
+    return this.judge(sent.value, recipe.method);
   }
 
   private async fetchVia(
@@ -173,7 +193,10 @@ export class LinkedIn {
   }
 
   /** The verdict on an answer, written down, as a result. */
-  private judge(result: HelperResponse | { state: "unknown" }): Result<HelperResponse> {
+  private judge(
+    result: HelperResponse | { state: "unknown" },
+    method: "GET" | "POST",
+  ): Result<HelperResponse> {
     const verdict = classify(result);
     record(this.store, verdict, result, this.now());
     if (verdict === "ok" && isResponse(result)) return { ok: true, value: result };
@@ -185,7 +208,9 @@ export class LinkedIn {
       const blocked = this.blocked();
       if (blocked !== null) return blockedFailure(blocked, this.now());
     }
-    if (verdict === "unknown" || !isResponse(result)) return fail("unknown", UNKNOWN_SENT);
+    if (verdict === "unknown" || !isResponse(result)) {
+      return fail("unknown", method === "GET" ? UNKNOWN_READ : UNKNOWN_SENT);
+    }
     return fail("error", `LinkedIn answered ${result.status}.`, { status: result.status });
   }
 
@@ -205,6 +230,9 @@ export class LinkedIn {
       "safe",
     );
     if (!sent.ok) return sent;
+    // The priming answer is judged like any other: a sign-out answer here stops the call.
+    const judged = this.judge(sent.value, "GET");
+    if (!judged.ok) return judged;
     if (this.csrf !== null) return { ok: true, value: this.csrf };
     return fail(
       "error",
@@ -299,7 +327,7 @@ export class LinkedIn {
   sendRefusal(args: SendArgs): Failure | null {
     const blocked = this.blocked();
     if (blocked !== null) return blockedFailure(blocked, this.now());
-    const recipient = args.thread ?? args.profileUrn ?? "";
+    const recipient = recipientOf(args);
     if (recipient === "") return fail("error", "A send needs a thread or a profile.");
     if (args.text.trim() === "") return fail("error", "A send needs a text.");
     const earlier = recentSend(this.store, sendHash(args.text, recipient), this.now());
@@ -325,8 +353,7 @@ export class LinkedIn {
     const target = found.value;
     const gate = this.gate("send");
     if (gate !== null) return gate;
-    const recipient = args.thread ?? args.profileUrn ?? "";
-    const hash = sendHash(args.text, recipient);
+    const hash = sendHash(args.text, recipientOf(args));
     const recipe = voyager.sendMessage(
       { text: args.text, mailboxUrn: me.value.mailboxUrn, ...target },
       this.newId,
@@ -385,7 +412,11 @@ export class LinkedIn {
   async searchPeople(keywords: string, page = 0): Promise<Result<SearchPerson[]>> {
     const blocked = this.blocked();
     if (blocked !== null) return blockedFailure(blocked, this.now());
-    const mode = await availability(this.helper, this.store, "search", this.now());
+    const early = this.beforeRead("search");
+    if (early !== null) return early;
+    const mode = await this.modeOf("search");
+    const stopped = this.blocked();
+    if (stopped !== null) return blockedFailure(stopped, this.now());
     if (mode === "unavailable") return unavailable("people search");
     const gate = this.gate("search");
     if (gate !== null) return gate;
@@ -409,7 +440,11 @@ export class LinkedIn {
     const vanity = vanityFrom(urlOrVanity);
     const blocked = this.blocked();
     if (blocked !== null) return blockedFailure(blocked, this.now());
-    const mode = await availability(this.helper, this.store, "profile", this.now());
+    const early = this.beforeRead("profile");
+    if (early !== null) return early;
+    const mode = await this.modeOf("profile");
+    const stopped = this.blocked();
+    if (stopped !== null) return blockedFailure(stopped, this.now());
     if (mode === "unavailable") return unavailable("profiles");
     const gate = this.gate("profile");
     if (gate !== null) return gate;
@@ -426,6 +461,28 @@ export class LinkedIn {
     return card === null
       ? fail("error", "The profile page showed no profile.")
       : { ok: true, value: card };
+  }
+
+  /** What must hold before a read may even look for query ids: a connected Helper and room under the cap, neither counted. */
+  private beforeRead(kind: IdKind): Failure | null {
+    if (this.helper.status().state !== "connected") {
+      return fail("offline", "The prifly Helper is not connected to a browser.");
+    }
+    const allowed = wouldAllow(kind, this.settings(), this.store, this.now());
+    if (allowed.ok) return null;
+    return fail(
+      allowed.reason === "cap" ? "capped" : "too-soon",
+      allowed.message,
+      allowed.retryAfterMs === undefined ? {} : { retryAfterMs: allowed.retryAfterMs },
+    );
+  }
+
+  /** How `kind` can be read; a capture page that is a sign-in page marks the session dead. */
+  private modeOf(kind: IdKind): ReturnType<typeof availability> {
+    return availability(this.helper, this.store, kind, this.now(), () => {
+      markDead(this.store, 0, this.now());
+      this.csrf = null;
+    });
   }
 
   /** A 400 or 404 means the query id is no longer known: mark it stale and fall back to the page. */
@@ -462,6 +519,11 @@ export function conversationUrn(me: Me, threadId: string): string {
   return threadId.startsWith("urn:li:msg_conversation:")
     ? threadId
     : `urn:li:msg_conversation:(${me.mailboxUrn},${threadId})`;
+}
+
+/** What a send's duplicate guard hashes: the bare thread id, so a thread id and its full urn are one recipient. */
+function recipientOf(args: SendArgs): string {
+  return args.thread !== undefined ? threadIdOf(args.thread) : (args.profileUrn ?? "");
 }
 
 export type { IdKind };

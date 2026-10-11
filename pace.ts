@@ -67,6 +67,30 @@ export function allow(
   now: number = Date.now(),
 ): Allowed {
   const ledger = ledgerFor(store, now);
+  const refused = refusal(kind, settings, ledger, now);
+  if (refused !== null) return refused;
+  ledger.counts[kind] += 1;
+  if (kind !== "profile") ledger.lastAt[kind] = now;
+  store.write("ledger", ledger);
+  return { ok: true };
+}
+
+/** Whether `allow` would let a call of the kind go now, without counting it. */
+export function wouldAllow(
+  kind: LimitedKind,
+  settings: LimitSettings,
+  store: StateStore,
+  now: number = Date.now(),
+): Allowed {
+  return refusal(kind, settings, ledgerFor(store, now), now) ?? { ok: true };
+}
+
+function refusal(
+  kind: LimitedKind,
+  settings: LimitSettings,
+  ledger: Ledger,
+  now: number,
+): Extract<Allowed, { ok: false }> | null {
   const cap = capOf(kind, settings);
   if (ledger.counts[kind] >= cap) {
     return {
@@ -87,10 +111,7 @@ export function allow(
       retryAfterMs: wait,
     };
   }
-  ledger.counts[kind] += 1;
-  if (kind !== "profile") ledger.lastAt[kind] = now;
-  store.write("ledger", ledger);
-  return { ok: true };
+  return null;
 }
 
 /** How many calls of a kind are left today. */

@@ -40,16 +40,16 @@ test("messagesLatest, messagesBefore and messagesPage: ODI's urls", () => {
 });
 
 test("a recorded ODI request url is reproduced by messagesPage", () => {
-  // From core/tests/fixtures/conversations/messages_by_conversation.json (names scrubbed here, shape intact).
+  // From core/tests/fixtures/conversations/messages_by_conversation.json (its profile id, thread id and cursor are replaced here by invented values of the same shape; the url is hand-encoded with Python's quote semantics).
   const urn =
-    "urn:li:msg_conversation:(urn:li:fsd_profile:ACoAAAAq9CoBBbkgOaM4DROkrGDmUehiDWdVuEs,2-ZjQ2Zjg4ZjEtMDZmYi00ZDg1LTg1ODktM2MzMWEyNzhmMjJkXzAxMw==)";
+    "urn:li:msg_conversation:(urn:li:fsd_profile:ACoAAFakeProfile0099AAAAAAAAAAAAAAAAAAA,2-MDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAwXzAxMw==)";
   expect(
     voyager.messagesPage(
       urn,
-      "REVTQ0VORElORyYxNzM4OTIxMzU0OTQ2JjItTVRjek9Ea3lNVE0xTkRjek1tSTNOVFU1TkMwd01ETW1aalEyWmpnNFpqRXRNRFptWWkwMFpEZzFMVGcxT0RrdE0yTXpNV0V5TnpobU1qSmtYekF4TXc9PQ==",
+      "REVTQ0VORElORyYxNzAwMDAwMDAwMDAwJjItTURBd01EQXdNREF0TURBd01DMDBNREF3TFRnd01EQXRNREF3TURBd01EQXdNREF3WHpBeE13PT0=",
     ).url,
   ).toBe(
-    `${GRAPHQL}?queryId=messengerMessages.1561582483b8a511147478d8c099b03d&variables=(conversationUrn:urn%3Ali%3Amsg_conversation%3A%28urn%3Ali%3Afsd_profile%3AACoAAAAq9CoBBbkgOaM4DROkrGDmUehiDWdVuEs%2C2-ZjQ2Zjg4ZjEtMDZmYi00ZDg1LTg1ODktM2MzMWEyNzhmMjJkXzAxMw%3D%3D%29,count:20,prevCursor:REVTQ0VORElORyYxNzM4OTIxMzU0OTQ2JjItTVRjek9Ea3lNVE0xTkRjek1tSTNOVFU1TkMwd01ETW1aalEyWmpnNFpqRXRNRFptWWkwMFpEZzFMVGcxT0RrdE0yTXpNV0V5TnpobU1qSmtYekF4TXc9PQ%3D%3D)`,
+    `${GRAPHQL}?queryId=messengerMessages.1561582483b8a511147478d8c099b03d&variables=(conversationUrn:urn%3Ali%3Amsg_conversation%3A%28urn%3Ali%3Afsd_profile%3AACoAAFakeProfile0099AAAAAAAAAAAAAAAAAAA%2C2-MDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAwXzAxMw%3D%3D%29,count:20,prevCursor:REVTQ0VORElORyYxNzAwMDAwMDAwMDAwJjItTURBd01EQXdNREF0TURBd01DMDBNREF3TFRnd01EQXRNREF3TURBd01EQXdNREF3WHpBeE13PT0%3D)`,
   );
 });
 

@@ -10,6 +10,7 @@
  */
 
 import type { HelperApi, HelperTab } from "./helper";
+import { isDeadUrl } from "./session";
 import type { QueryIdEntry, QueryIdsFile, StateStore } from "./state";
 
 export type { QueryIdEntry, QueryIdsFile };
@@ -52,7 +53,7 @@ export const RESOURCES_CODE = String.raw`(async () => {
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const names = () => performance.getEntriesByType("resource").map((entry) => entry.name).filter((name) => /voyager\/api\/graphql/.test(name));
   for (let i = 0; i < 12 && names().length === 0; i++) await wait(500);
-  return names();
+  return { href: window.location.href, names: names() };
 })()`;
 
 /**
@@ -138,15 +139,29 @@ export function markStale(store: StateStore, kind: IdKind): void {
 
 const usable = (entry: QueryIdEntry): boolean => entry.id !== "";
 
-async function namesOn(helper: HelperApi, url: string): Promise<string[]> {
+async function namesOn(
+  helper: HelperApi,
+  url: string,
+): Promise<{ names: string[]; signedOut: boolean }> {
   const tab: HelperTab = await helper.tab(url, { match: "exact", active: false });
   const { value } = await helper.run(tab, RESOURCES_CODE, { waitFor: { selector: "main" } });
-  return Array.isArray(value)
-    ? value.filter((each): each is string => typeof each === "string")
-    : [];
+  const record = typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
+  const list = Array.isArray(value) ? value : (record as { names?: unknown } | null)?.names;
+  const href = (record as { href?: unknown } | null)?.href;
+  return {
+    names: Array.isArray(list)
+      ? list.filter((each): each is string => typeof each === "string")
+      : [],
+    signedOut: typeof href === "string" && isDeadUrl(href),
+  };
 }
 
-export type Captured = { found: { search?: string; profile?: string }; error: string | null };
+export type Captured = {
+  found: { search?: string; profile?: string };
+  error: string | null;
+  /** A capture page landed on a sign-in or security page: the session is signed out. */
+  signedOut: boolean;
+};
 
 /**
  * Opens the people-search page and the reader's own profile in the reader's
@@ -161,9 +176,17 @@ export async function captureIds(
 ): Promise<Captured> {
   const names: string[] = [];
   let error: string | null = null;
+  let signedOut = false;
   try {
-    for (const url of [SEARCH_CAPTURE_URL, PROFILE_CAPTURE_URL])
-      names.push(...(await namesOn(helper, url)));
+    for (const url of [SEARCH_CAPTURE_URL, PROFILE_CAPTURE_URL]) {
+      const read = await namesOn(helper, url);
+      if (read.signedOut) {
+        signedOut = true;
+        error = "LinkedIn showed a sign-in page instead of the page asked for.";
+        break;
+      }
+      names.push(...read.names);
+    }
   } catch (caught) {
     error = caught instanceof Error ? caught.message : String(caught);
   }
@@ -182,7 +205,7 @@ export async function captureIds(
     triedAt: now,
     ...(error === null ? {} : { captureError: error }),
   });
-  return { found, error };
+  return { found, error, signedOut };
 }
 
 /**
@@ -197,10 +220,14 @@ export async function availability(
   store: StateStore,
   kind: IdKind,
   now: number = Date.now(),
+  onSignedOut: () => void = () => undefined,
 ): Promise<Availability> {
   const entry = loadIds(store)[kind];
   if (usable(entry) && !entry.stale) return "graphql";
-  if (now - (loadIds(store).triedAt ?? 0) >= CAPTURE_RETRY_MS) await captureIds(helper, store, now);
+  if (now - (loadIds(store).triedAt ?? 0) >= CAPTURE_RETRY_MS) {
+    const captured = await captureIds(helper, store, now);
+    if (captured.signedOut) onSignedOut();
+  }
   const after = loadIds(store);
   if (usable(after[kind])) return "graphql";
   return after.captureError !== undefined || !helper.status().userScripts ? "unavailable" : "page";

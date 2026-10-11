@@ -26,6 +26,8 @@ export type Result<T> = { ok: true; value: T } | Failure;
 
 export const UNKNOWN_SENT = "Unknown whether it was sent; check the thread before trying again.";
 
+export const UNKNOWN_READ = "LinkedIn's answer did not arrive; try again.";
+
 export function fail(
   reason: FailureReason,
   message: string,

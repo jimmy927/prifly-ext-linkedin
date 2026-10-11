@@ -73,6 +73,14 @@ export function isBlocked(store: StateStore, now: number = Date.now()): Blocked 
   return null;
 }
 
+/** Only the 429 pause: what still holds when a recovery check may go out although the session is marked dead. */
+export function isPaused(store: StateStore, now: number = Date.now()): Blocked | null {
+  const { pausedUntil } = store.read("session");
+  return pausedUntil !== undefined && pausedUntil > now
+    ? { reason: "rate-limited", until: pausedUntil }
+    : null;
+}
+
 export function markDead(store: StateStore, status: number, now: number = Date.now()): void {
   store.update("session", (file) => ({ ...file, dead: { at: now, status } }));
 }
