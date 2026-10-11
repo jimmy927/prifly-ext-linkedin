@@ -121,6 +121,8 @@ export function refresh(ctx: Ctx): void {
   );
   const dead = ctx.client?.blocked()?.reason === "dead";
   if (dead && !ctx.deadSeen) {
+    // The 30 minutes to the next check count from the death.
+    ctx.runs.lastRecoverAt = ctx.now();
     ctx.api.notify(
       `LinkedIn signed you out. ${SIGN_IN_LABEL}; prifly checks again every 30 minutes.`,
       {
