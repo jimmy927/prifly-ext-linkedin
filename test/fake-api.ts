@@ -12,16 +12,19 @@
 
 import type {
   Decoration,
+  DialogSpec,
   ExtensionApi,
   ExtensionConnection,
   ExtensionConnectionsApi,
   ExtensionFetchOptions,
   ExtensionNeedsSignIn,
   ExtensionPickAnswer,
+  ExtensionSession,
   ExtensionTool,
   LauncherFlag,
   SettingValues,
 } from "@prifly/extension-api";
+import type { HelperApi } from "../helper";
 
 /** A connected account the fake knows, with the scopes it was granted. */
 export type FakeAccount = { id: string; provider: string; account: string; scopes: string[] };
@@ -168,7 +171,16 @@ export type FakeApi = {
   flags: Map<string, LauncherFlag | null>;
   notices: { text: string; tone: string | undefined; session: string | undefined }[];
   logs: { event: string; fields: Record<string, unknown> | undefined }[];
+  /** Every dialog the extension opened, in order. */
+  dialogs: DialogSpec[];
+  /** Every `api.prompt`: the session and the text. */
+  prompts: { sessionId: string; text: string }[];
+  /** The sessions the fake prifly knows; push to add one. */
+  sessions: ExtensionSession[];
 };
+
+/** What a scripted dialog answers: the text it confirms, or null for cancel. */
+export type DialogScript = string | null | ((spec: DialogSpec) => string | null);
 
 /** A fake `api`; parts left out of `options` are prifly's quiet defaults. */
 export function fakeApi(
@@ -176,6 +188,10 @@ export function fakeApi(
     connections?: ExtensionConnectionsApi;
     settings?: SettingValues;
     folder?: string;
+    /** `api.helper`, as the Helper adds it to the api. */
+    helper?: HelperApi;
+    /** How `api.dialog` answers: the confirmed text, or null for a cancel. Default: confirms the text as given. */
+    dialog?: DialogScript;
   } = {},
 ): FakeApi {
   let tools: ExtensionTool[] = [];
@@ -184,8 +200,13 @@ export function fakeApi(
     flags: new Map(),
     notices: [],
     logs: [],
+    dialogs: [],
+    prompts: [],
+    sessions: [],
   };
-  const api: ExtensionApi = {
+  const script = options.dialog;
+  const api: ExtensionApi & { helper?: HelperApi } = {
+    ...(options.helper === undefined ? {} : { helper: options.helper }),
     features: ["settings", "start-session", "session-lookup"],
     ...(options.settings === undefined ? {} : { settings: options.settings }),
     ...(options.connections === undefined ? {} : { connections: options.connections }),
@@ -201,17 +222,24 @@ export function fakeApi(
       void fake.notices.push({ text, tone: notifyOptions?.tone, session: notifyOptions?.session }),
     machines: { report: () => undefined },
     onAction: () => undefined,
-    sessions: () => [],
-    session: () => null,
+    sessions: () => fake.sessions,
+    session: (id) => fake.sessions.find((each) => each.id === id) ?? null,
     log: (event, fields) => void fake.logs.push({ event, fields }),
     folder: options.folder ?? process.cwd(),
     paths: [],
     cloud: { sessions: async () => [], transcript: async () => [] },
     accounts: () => [],
-    prompt: async () => ({ delivered: false }),
+    prompt: async (sessionId, text) => {
+      fake.prompts.push({ sessionId, text });
+      return { delivered: true };
+    },
     start: async () => ({ started: false, reason: "A fake api starts no session." }),
     snooze: () => undefined,
-    dialog: async () => null,
+    dialog: (async (spec: DialogSpec) => {
+      fake.dialogs.push(spec);
+      if (script === undefined) return spec.text;
+      return typeof script === "function" ? script(spec) : script;
+    }) as ExtensionApi["dialog"],
   };
   const callTool: FakeApi["callTool"] = (name, args, pick = null) => {
     const tool = tools.find((each) => each.name === name);
