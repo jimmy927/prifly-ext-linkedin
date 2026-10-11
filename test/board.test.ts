@@ -150,9 +150,16 @@ test("the board says the Helper is connected with the unread count, and check-no
     tone: "info",
   });
   const check = actions.find((row) => row.title === "Check for new messages now");
+  const before = r.helper.voyager().length;
   const done = await board.launch(r.ctx, check?.key ?? "", "");
   expect(done.prompt).toBe("");
-  expect(done.message).toMatch(/^Checked \d+ conversations; \d+ unread\.$|^Not checked: /);
+  expect(done.message).toMatch(/^Checked \d+ conversations; \d+ unread\.$/);
+  expect(
+    r.helper
+      .voyager()
+      .slice(before)
+      .some((f) => f.request.url.includes("queryId=messengerConversations")),
+  ).toBe(true);
 });
 
 test("each Helper state is on the board: not installed, needs pairing, offline, connected, signed out", async () => {

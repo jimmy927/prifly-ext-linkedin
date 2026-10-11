@@ -206,7 +206,10 @@ async function runRow(ctx: Ctx, key: string): Promise<Launch | null> {
     const state = helperState(ctx);
     return {
       prompt: "",
-      message: state === "connected" ? statusChip(ctx).details.join(" ") : HELPER_LINES[state],
+      message:
+        state === "connected"
+          ? `The Helper is connected. ${statusChip(ctx).details.join(" ")}`
+          : HELPER_LINES[state],
     };
   }
   if (key === KEY.signIn) {

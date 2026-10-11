@@ -82,9 +82,13 @@ test("activate's wiring redraws when the Helper's status changes", () => {
   const running = start(r.fake.api, { store: r.ctx.store, now: r.time.now });
   try {
     expect(boardLines(r)).toContain("prifly Helper connected");
+    const before = r.fake.shown.length;
     r.helper.setStatus({ state: "offline" });
+    expect(r.fake.shown.length).toBeGreaterThan(before);
     expect(boardLines(r).join("\n")).toContain("offline");
+    const second = r.fake.shown.length;
     r.helper.setStatus({ state: "needs-pairing" });
+    expect(r.fake.shown.length).toBeGreaterThan(second);
     expect(boardLines(r).join("\n")).toContain("needs pairing");
     expectStatusBarEmpty(r);
   } finally {
