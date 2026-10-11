@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { vanityFrom } from "../client";
 import { UNKNOWN_READ } from "../failure";
+import { CAPTURE_RETRY_MS } from "../query-ids";
 import { targetFor } from "../send-target";
 import { RATE_LIMIT_PAUSE_MS } from "../session";
 import { DEAD_999, DEFAULT_ROUTES, fakeHelper, PRIME_URL, UNKNOWN } from "./fake-helper";
@@ -65,11 +66,15 @@ test("searchPeople and profile: an offline Helper is offline, with no capture ta
 });
 
 test("searchPeople and profile: a capped user opens no capture tab", async () => {
-  const { client, fake } = rig({ settings: () => ({ profileViewsPerDay: 1, searchesPerDay: 1 }) });
+  const { client, fake, time } = rig({
+    settings: () => ({ profileViewsPerDay: 1, searchesPerDay: 1 }),
+  });
   // Shipped ids are stale, so a capture would load pages if it were allowed.
   expect(await client.profile("one")).toMatchObject({ ok: true });
   fake.tabs.length = 0;
   fake.runs.length = 0;
+  // A capture is due again (the first one failed), on the same day, so only the cap can stop it.
+  time.advance(CAPTURE_RETRY_MS);
   expect(await client.profile("two")).toMatchObject({ ok: false, reason: "capped" });
   expect(fake.tabs).toHaveLength(0);
   expect(fake.runs).toHaveLength(0);
