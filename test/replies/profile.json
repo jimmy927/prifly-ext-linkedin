@@ -1,0 +1,38 @@
+{
+  "data": {
+    "data": {
+      "identityDashProfilesByMemberIdentity": {
+        "*elements": ["urn:li:fsd_profile:ACoAAFakeSearch0001AAAAAAAAAAAAAAAAAAA"]
+      }
+    }
+  },
+  "included": [
+    {
+      "$type": "com.linkedin.voyager.dash.identity.profile.Profile",
+      "entityUrn": "urn:li:fsd_profile:ACoAAFakeSearch0001AAAAAAAAAAAAAAAAAAA",
+      "publicIdentifier": "elin-sjoberg-demo",
+      "firstName": "Elin",
+      "lastName": "Sjöberg",
+      "headline": "Staff engineer at Kestrel Labs",
+      "summary": "I build backend systems and mentor engineers. This text is invented.",
+      "*geoLocation": "urn:li:fsd_geo:99100001"
+    },
+    {
+      "$type": "com.linkedin.voyager.dash.common.Geo",
+      "entityUrn": "urn:li:fsd_geo:99100001",
+      "defaultLocalizedName": "Gothenburg, Sweden"
+    },
+    {
+      "$type": "com.linkedin.voyager.dash.identity.profile.Position",
+      "entityUrn": "urn:li:fsd_profilePosition:(ACoAAFakeSearch0001AAAAAAAAAAAAAAAAAAA,1)",
+      "title": "Staff engineer",
+      "companyName": "Kestrel Labs"
+    },
+    {
+      "$type": "com.linkedin.voyager.dash.identity.profile.Education",
+      "entityUrn": "urn:li:fsd_profileEducation:(ACoAAFakeSearch0001AAAAAAAAAAAAAAAAAAA,1)",
+      "schoolName": "Chalmers University of Technology",
+      "degreeName": "MSc"
+    }
+  ]
+}

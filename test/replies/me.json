@@ -1,0 +1,19 @@
+{
+  "data": {
+    "$type": "com.linkedin.voyager.common.Me",
+    "*miniProfile": "urn:li:fs_miniProfile:ACoAAFakeProfile0001AAAAAAAAAAAAAAAAAAA",
+    "plainId": 9000001
+  },
+  "included": [
+    {
+      "$type": "com.linkedin.voyager.identity.shared.MiniProfile",
+      "entityUrn": "urn:li:fs_miniProfile:ACoAAFakeProfile0001AAAAAAAAAAAAAAAAAAA",
+      "objectUrn": "urn:li:member:9000001",
+      "firstName": "Sofia",
+      "lastName": "Lindqvist",
+      "occupation": "Product designer at Fjord Works",
+      "publicIdentifier": "sofia-lindqvist-demo",
+      "trackingId": "FakeTracking0001"
+    }
+  ]
+}

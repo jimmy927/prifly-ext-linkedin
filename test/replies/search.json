@@ -1,0 +1,50 @@
+{
+  "data": {
+    "data": {
+      "searchDashClustersByAll": {
+        "*elements": ["urn:li:fsd_searchCluster:(FakeCluster0001)"],
+        "paging": { "start": 0, "count": 10, "total": 3 }
+      }
+    }
+  },
+  "included": [
+    {
+      "$type": "com.linkedin.voyager.dash.search.SearchClusterViewModel",
+      "entityUrn": "urn:li:fsd_searchCluster:(FakeCluster0001)"
+    },
+    {
+      "$type": "com.linkedin.voyager.dash.search.EntityResultViewModel",
+      "entityUrn": "urn:li:fsd_entityResultViewModel:(urn:li:fsd_profile:ACoAAFakeSearch0001AAAAAAAAAAAAAAAAAAA,SEARCH_SRP,DEFAULT)",
+      "title": { "text": "Elin Sjöberg" },
+      "primarySubtitle": { "text": "Staff engineer at Kestrel Labs" },
+      "secondarySubtitle": { "text": "Gothenburg, Sweden" },
+      "navigationUrl": "https://www.linkedin.com/in/elin-sjoberg-demo?miniProfileUrn=urn%3Ali%3Afsd_profile%3AACoAAFakeSearch0001AAAAAAAAAAAAAAAAAAA"
+    },
+    {
+      "$type": "com.linkedin.voyager.dash.search.EntityResultViewModel",
+      "entityUrn": "urn:li:fsd_entityResultViewModel:(urn:li:fsd_profile:ACoAAFakeSearch0002AAAAAAAAAAAAAAAAAAA,SEARCH_SRP,DEFAULT)",
+      "title": { "text": "Mikael Dahl" },
+      "primarySubtitle": { "text": "Engineering manager | Tallbo" },
+      "secondarySubtitle": { "text": "Malmö, Sweden" },
+      "navigationUrl": "https://www.linkedin.com/in/mikael-dahl-demo?miniProfileUrn=urn%3Ali%3Afsd_profile%3AACoAAFakeSearch0002AAAAAAAAAAAAAAAAAAA"
+    },
+    {
+      "$type": "com.linkedin.voyager.dash.search.EntityResultViewModel",
+      "entityUrn": "urn:li:fsd_entityResultViewModel:(urn:li:fsd_company:99000001,SEARCH_SRP,DEFAULT)",
+      "title": { "text": "Kestrel Labs" },
+      "primarySubtitle": { "text": "Software development" },
+      "navigationUrl": "https://www.linkedin.com/company/kestrel-labs-demo"
+    },
+    {
+      "$type": "com.linkedin.voyager.dash.search.EntityResultViewModel",
+      "entityUrn": "urn:li:fsd_entityResultViewModel:(urn:li:fsd_profile:ACoAAFakeSearch0003AAAAAAAAAAAAAAAAAAA,SEARCH_SRP,DEFAULT)",
+      "title": { "text": "Hanna Wiik" },
+      "primarySubtitle": { "text": "Backend engineer" },
+      "navigationUrl": "https://www.linkedin.com/in/hanna-wiik-demo?miniProfileUrn=urn%3Ali%3Afsd_profile%3AACoAAFakeSearch0003AAAAAAAAAAAAAAAAAAA"
+    },
+    {
+      "$type": "com.linkedin.voyager.dash.search.SomethingNewViewModel",
+      "entityUrn": "urn:li:fsd_something:(new)"
+    }
+  ]
+}
