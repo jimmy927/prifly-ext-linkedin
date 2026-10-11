@@ -21,6 +21,14 @@ import {
   parseSent,
   type SearchPerson,
 } from "./extract";
+import {
+  blockedFailure,
+  type Failure,
+  fail,
+  type Result,
+  UNKNOWN_SENT,
+  unavailable,
+} from "./failure";
 import { recentSend, recordSend, sendHash } from "./guard";
 import { type HelperApi, type HelperRequest, type HelperResponse, isResponse } from "./helper";
 import { allow, type LimitedKind, type LimitSettings, SITE } from "./pace";
@@ -32,6 +40,7 @@ import {
   PROFILE_PAGE_CODE,
   SEARCH_PAGE_CODE,
 } from "./query-ids";
+import { targetFor } from "./send-target";
 import {
   type Blocked,
   classify,
@@ -42,29 +51,10 @@ import {
   record,
 } from "./session";
 import type { StateStore } from "./state";
+
+export { type Failure, type FailureReason, fail, type Result, UNKNOWN_SENT } from "./failure";
+
 import * as voyager from "./voyager";
-
-export type FailureReason =
-  | "dead"
-  | "rate-limited"
-  | "offline"
-  | "unknown"
-  | "error"
-  | "capped"
-  | "too-soon"
-  | "duplicate"
-  | "unavailable";
-
-export type Failure = {
-  ok: false;
-  reason: FailureReason;
-  message: string;
-  /** The HTTP status, where there was an answer. */
-  status?: number;
-  retryAfterMs?: number;
-};
-
-export type Result<T> = { ok: true; value: T } | Failure;
 
 export type LinkedInOptions = {
   helper: HelperApi;
@@ -85,35 +75,6 @@ export type SendArgs = {
 };
 
 const PAGE_SIZE = 10;
-
-export const UNKNOWN_SENT = "Unknown whether it was sent; check the thread before trying again.";
-
-export function fail(
-  reason: FailureReason,
-  message: string,
-  extra: { status?: number; retryAfterMs?: number } = {},
-): Failure {
-  return { ok: false, reason, message, ...extra };
-}
-
-function blockedFailure(blocked: Blocked, now: number): Failure {
-  if (blocked.reason === "dead") {
-    return fail(
-      "dead",
-      "LinkedIn has signed the session out. Sign in to LinkedIn in your browser.",
-      { status: blocked.status },
-    );
-  }
-  const hours = Math.ceil((blocked.until - now) / 3_600_000);
-  return fail(
-    "rate-limited",
-    `LinkedIn answered 429 (too many requests); calls are paused for about ${hours} more hours.`,
-    {
-      status: 429,
-      retryAfterMs: Math.max(0, blocked.until - now),
-    },
-  );
-}
 
 /** A vanity name out of a profile url, or the text as given. */
 export function vanityFrom(urlOrVanity: string): string {
@@ -359,18 +320,17 @@ export class LinkedIn {
     if (refused !== null) return refused;
     const me = await this.ensureMe();
     if (!me.ok) return me;
+    const found = await this.sendTarget(args, me.value);
+    if (!found.ok) return found;
+    const target = found.value;
     const gate = this.gate("send");
     if (gate !== null) return gate;
     const recipient = args.thread ?? args.profileUrn ?? "";
     const hash = sendHash(args.text, recipient);
-    const base = { text: args.text, mailboxUrn: me.value.mailboxUrn };
-    const recipe =
-      args.thread === undefined
-        ? voyager.sendMessage({ ...base, recipientProfileUrn: recipient }, this.newId)
-        : voyager.sendMessage(
-            { ...base, conversationUrn: conversationUrn(me.value, args.thread) },
-            this.newId,
-          );
+    const recipe = voyager.sendMessage(
+      { text: args.text, mailboxUrn: me.value.mailboxUrn, ...target },
+      this.newId,
+    );
     this.record(hash, "pending");
     const response = await this.call(recipe);
     if (response.ok) {
@@ -380,6 +340,26 @@ export class LinkedIn {
     }
     this.record(hash, response.reason === "unknown" ? "unknown" : "failed", response.message);
     return response;
+  }
+
+  private async sendTarget(args: SendArgs, me: Me): Promise<Result<voyager.SendTarget>> {
+    if (args.thread === undefined) {
+      return { ok: true, value: { recipientProfileUrn: args.profileUrn ?? "" } };
+    }
+    const urn = conversationUrn(me, args.thread);
+    let looked = targetFor(args.thread, this.store.read("cache").conversations, urn);
+    if (looked.kind === "missing") {
+      const listed = await this.conversations();
+      if (!listed.ok) return listed;
+      looked = targetFor(args.thread, listed.value.conversations, urn);
+    }
+    if (looked.kind === "missing") {
+      return fail(
+        "error",
+        "That thread is not in the inbox; open it from the conversation list first.",
+      );
+    }
+    return { ok: true, value: looked.target };
   }
 
   private record(
@@ -475,14 +455,6 @@ export class LinkedIn {
     }
     return { ok: true, value };
   }
-}
-
-function unavailable(what: string, because?: string): Failure {
-  const detail = because === undefined ? "" : ` (${because})`;
-  return fail(
-    "unavailable",
-    `Reading ${what} is unavailable until LinkedIn's query ids are captured: open LinkedIn in the browser with the Helper's user scripts turned on and try again${detail}.`,
-  );
 }
 
 /** The full conversation urn of a thread id; a full urn is passed through. */

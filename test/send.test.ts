@@ -89,7 +89,7 @@ test("the same text to the same thread is refused for 12 hours, with no fetch", 
   expect(fake.fetches).toHaveLength(before);
   // Another thread, or another text, is fine.
   time.advance(61_000);
-  expect(await client.send({ thread: "2-other", text: "Are you free on Thursday?" })).toMatchObject(
+  expect(await client.send({ thread: "2-FakeBlob0002AAAAAAAAAAAAAAAAAAAAAAAA", text: "Are you free on Thursday?" })).toMatchObject(
     { ok: true },
   );
   time.advance(61_000);

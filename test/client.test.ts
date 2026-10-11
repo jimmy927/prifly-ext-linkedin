@@ -79,7 +79,7 @@ test("the CSRF token stays in memory: nothing under state/ holds it", async () =
   const dir = mkdtempSync(join(tmpdir(), "linkedin-csrf-"));
   const { client } = rig({ store: new StateStore(dir) });
   await client.conversations();
-  await client.send({ thread: "2-t", text: "hello" });
+  await client.send({ thread: "2-FakeBlob0001AAAAAAAAAAAAAAAAAAAAAAAA", text: "hello" });
   const files = readdirSync(dir);
   expect(files).toContain("cache.json");
   expect(files).toContain("sent.json");
