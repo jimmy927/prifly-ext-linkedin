@@ -30,7 +30,7 @@ export function unreadCount(ctx: Ctx): number {
 export const CHECK_NOW = { id: "check-now", label: "Check for new messages now" };
 
 export function statusChip(ctx: Ctx): Decoration {
-  const base = { key: STATUS_KEY, icon: "link", launcher: LAUNCH_ID } as const;
+  const base = { key: STATUS_KEY, icon: "linkedin", launcher: LAUNCH_ID } as const;
   const state = helperState(ctx);
   if (state !== "connected") {
     return {
@@ -87,7 +87,7 @@ function chipFor(ctx: Ctx, threadId: string): Decoration {
   const fresh = newMessages(ctx, threadId).length;
   return {
     key: threadId,
-    icon: "link",
+    icon: "linkedin",
     label: `LinkedIn: ${name} · ${fresh} new`,
     tone: fresh > 0 ? "info" : "muted",
     details: [
