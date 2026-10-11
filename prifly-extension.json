@@ -1,7 +1,7 @@
 {
-  "id": "template",
-  "name": "Template",
-  "description": "A minimal prifly extension to start a plugin from: one MCP tool, one launch board, one panel.",
+  "id": "linkedin",
+  "name": "LinkedIn",
+  "description": "Your LinkedIn in prifly, read through the prifly Helper in your own signed-in browser: start a session from a conversation, read threads and profiles, search people, and send a reply only after you approve the draft.",
   "version": "0.1.0",
   "main": "index.ts",
   "connections": [
