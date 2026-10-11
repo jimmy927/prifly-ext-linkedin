@@ -36,9 +36,8 @@ test("activate sets the pacing, registers the six tools and draws the chip", () 
     "linkedin_profile",
     "linkedin_send_message",
   ]);
-  expect(fake.shown.at(-1)?.statusBar.map((chip) => chip.label)).toEqual([
-    "LinkedIn: Helper offline",
-  ]);
+  expect(fake.shown.length).toBeGreaterThan(0);
+  expect(fake.shown.every((shown) => shown.statusBar.length === 0)).toBe(true);
 });
 
 test("the board hooks answer for the launcher after activate", async () => {
@@ -58,7 +57,8 @@ test("without a Helper on the api the extension still loads, and says so", () =>
   const fake = fakeApi({ folder: mkdtempSync(join(tmpdir(), "linkedin-index-")) });
   stop = module.activate(fake.api) as () => void;
   expect(fake.logs.map((entry) => entry.event)).toContain("no_helper");
-  expect(fake.shown.at(-1)?.statusBar[0]?.label).toBe("LinkedIn: Helper not installed");
+  expect(fake.shown.length).toBeGreaterThan(0);
+  expect(fake.shown.every((shown) => shown.statusBar.length === 0)).toBe(true);
 });
 
 test("the manifest: the Helper site, the launcher, the settings, and nothing of the template", () => {

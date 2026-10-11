@@ -134,9 +134,52 @@ test("the board's own actions", () => {
   const r = extRig();
   seed(r, []);
   expect(asBoard(board.choices(r.ctx, "")).actions?.map((row) => row.title)).toEqual([
+    "prifly Helper connected",
     "Check for new messages now",
     "Open LinkedIn messaging in the browser",
   ]);
+});
+
+test("the board says the Helper is connected with the unread count, and check-now checks", async () => {
+  const r = extRig();
+  seed(r, [conv("a", { unread: 2 }), conv("b")]);
+  const actions = asBoard(board.choices(r.ctx, "")).actions ?? [];
+  expect(actions[0]).toMatchObject({
+    title: "prifly Helper connected",
+    detail: "1 unread · 2 conversations in the last read",
+    tone: "info",
+  });
+  const check = actions.find((row) => row.title === "Check for new messages now");
+  const done = await board.launch(r.ctx, check?.key ?? "", "");
+  expect(done.prompt).toBe("");
+  expect(done.message).toMatch(/^Checked \d+ conversations; \d+ unread\.$|^Not checked: /);
+});
+
+test("each Helper state is on the board: not installed, needs pairing, offline, connected, signed out", async () => {
+  const said: Record<string, string> = {};
+  for (const state of ["not-installed", "needs-pairing", "offline"] as const) {
+    const r = extRig({ status: { state } });
+    const rows = board.choices(r.ctx, "") as LaunchChoice[];
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.tone).toBe("warning");
+    said[state] = rows[0]?.detail ?? "";
+  }
+  expect(said["not-installed"]).toContain("not installed");
+  expect(said["needs-pairing"]).toContain("needs pairing");
+  expect(said["offline"]).toContain("offline");
+
+  const connected = extRig();
+  seed(connected, []);
+  expect(asBoard(board.choices(connected.ctx, "")).actions?.[0]?.title).toBe(
+    "prifly Helper connected",
+  );
+
+  const dead = extRig();
+  dead.helper.queue(DEAD_999);
+  await dead.tool("linkedin_me");
+  expect((board.choices(dead.ctx, "") as LaunchChoice[])[0]?.title).toBe(
+    "Sign in to LinkedIn in your browser",
+  );
 });
 
 test("a thread that already became a session says so, and asks before another", () => {

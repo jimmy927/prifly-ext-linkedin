@@ -12,7 +12,7 @@ import type {
   LaunchChoice,
   LaunchItem,
 } from "@prifly/extension-api";
-import { refresh, STATUS_KEY, sessionTitle, statusChip } from "./chips";
+import { refresh, sessionTitle, statusChip, unreadCount } from "./chips";
 import { type Ctx, HELPER_LINES, helperState, LOGIN_URL, MESSAGING_URL } from "./context";
 import type { Conversation } from "./extract";
 import { ago, COLUMNS, clip, columnOf, firstName, namesOf, threadUrl, titleOf } from "./format";
@@ -108,6 +108,32 @@ function notReadyRows(ctx: Ctx): LaunchChoice[] | null {
   return null;
 }
 
+/**
+ * What the status chip said, as the first row under the board: whether the
+ * Helper is connected, how many are unread, or that LinkedIn is paused. The
+ * not-paired and signed-out states are the board's own list (`notReadyRows`).
+ */
+function helperRow(ctx: Ctx): LaunchChoice {
+  const chip = statusChip(ctx);
+  if (ctx.client?.blocked()?.reason === "rate-limited") {
+    return {
+      key: KEY.helper,
+      title: chip.label,
+      detail: chip.details[0] ?? "",
+      tone: "warning",
+      group: "prifly",
+    };
+  }
+  const unread = unreadCount(ctx);
+  return {
+    key: KEY.helper,
+    title: "prifly Helper connected",
+    detail: `${unread} unread · ${chip.details[0] ?? ""}`,
+    tone: unread > 0 ? "info" : "muted",
+    group: "prifly",
+  };
+}
+
 export function choices(ctx: Ctx, query: string): LaunchChoice[] | LaunchBoard {
   const rows = notReadyRows(ctx);
   if (rows !== null) return rows;
@@ -120,6 +146,7 @@ export function choices(ctx: Ctx, query: string): LaunchChoice[] | LaunchBoard {
     columns: COLUMNS.map(({ id, name }) => ({ id, name })),
     items,
     actions: [
+      helperRow(ctx),
       { key: KEY.check, title: "Check for new messages now", group: "prifly", tone: "muted" },
       {
         key: KEY.messaging,
@@ -133,14 +160,6 @@ export function choices(ctx: Ctx, query: string): LaunchChoice[] | LaunchBoard {
 
 /** One thread, read whole: the person and the messages. */
 export async function open(ctx: Ctx, key: string): Promise<LaunchItem> {
-  if (key === STATUS_KEY) {
-    const chip = statusChip(ctx);
-    return {
-      title: chip.label,
-      markdown: chip.details.join("\n\n"),
-      url: chip.url ?? MESSAGING_URL,
-    };
-  }
   const conversation = await requireConversation(ctx, key);
   const client = ctx.client;
   if (client === null) throw new Error(HELPER_LINES["not-installed"]);
@@ -187,7 +206,7 @@ async function runRow(ctx: Ctx, key: string): Promise<Launch | null> {
     const state = helperState(ctx);
     return {
       prompt: "",
-      message: state === "connected" ? "The Helper is connected." : HELPER_LINES[state],
+      message: state === "connected" ? statusChip(ctx).details.join(" ") : HELPER_LINES[state],
     };
   }
   if (key === KEY.signIn) {
@@ -251,19 +270,13 @@ export function launched(ctx: Ctx, key: string, sessionId: string): void {
   refresh(ctx);
 }
 
-/** A chip's or the status bar's menu. Thread chips are keyed by the thread id. */
+/** A session chip's menu. Thread chips are keyed by the thread id. */
 export async function action(
   ctx: Ctx,
   key: string,
   actionId: string,
   _picked?: ActionPicked,
 ): Promise<string | undefined> {
-  if (actionId === "check-now") {
-    const done = await pollNow(ctx, { force: true });
-    return done.ran
-      ? `Checked ${done.conversations} conversations.`
-      : `Not checked: ${done.reason}`;
-  }
   if (actionId === "open-thread") {
     const url = threadUrl(key);
     return (await openInBrowser(ctx, url))
