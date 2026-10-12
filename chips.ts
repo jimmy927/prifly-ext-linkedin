@@ -1,9 +1,10 @@
 /**
- * What the extension shows: one chip in the status bar, always the same
- * `key` so it stays in its place and only its text and tone change, and a
- * chip on the banner of each session that was started from a thread.
- * `refresh` draws both again, and says so once when the session has just
- * died.
+ * What the extension shows: a chip on the banner of each session that was
+ * started from a thread, and nothing in the status bar (prifly keeps that bar
+ * for itself). The Helper's state, which the status chip used to say, is
+ * written by `statusChip` and shown on the launch board (`board.ts`).
+ * `refresh` draws the session chips again, and says so once when the session
+ * has just died.
  */
 
 import type { Decoration } from "@prifly/extension-api";
@@ -27,10 +28,9 @@ export function unreadCount(ctx: Ctx): number {
   return cachedConversations(ctx).filter((each) => each.unread > 0).length;
 }
 
-export const CHECK_NOW = { id: "check-now", label: "Check for new messages now" };
-
+/** The Helper's state as one chip's text; it is never shown as a chip, the board draws it as a row. */
 export function statusChip(ctx: Ctx): Decoration {
-  const base = { key: STATUS_KEY, icon: "link", launcher: LAUNCH_ID } as const;
+  const base = { key: STATUS_KEY, icon: "linkedin", launcher: LAUNCH_ID } as const;
   const state = helperState(ctx);
   if (state !== "connected") {
     return {
@@ -67,7 +67,6 @@ export function statusChip(ctx: Ctx): Decoration {
     label: `LinkedIn · ${unread} unread`,
     tone: unread > 0 ? "info" : "muted",
     details: [`${cachedConversations(ctx).length} conversations in the last read`],
-    actions: [CHECK_NOW],
   };
 }
 
@@ -87,7 +86,7 @@ function chipFor(ctx: Ctx, threadId: string): Decoration {
   const fresh = newMessages(ctx, threadId).length;
   return {
     key: threadId,
-    icon: "link",
+    icon: "linkedin",
     label: `LinkedIn: ${name} · ${fresh} new`,
     tone: fresh > 0 ? "info" : "muted",
     details: [
@@ -106,14 +105,15 @@ function chipFor(ctx: Ctx, threadId: string): Decoration {
   };
 }
 
-/** Both chips and the board's glow, drawn from what is in hand now. Notifies once when the session dies. */
+/** The session chips and the board's glow, drawn from what is in hand now. Notifies once when the session dies. */
 export function refresh(ctx: Ctx): void {
   const bySession: Record<string, Decoration[]> = {};
   for (const [threadId, sessionId] of Object.entries(ctx.store.read("sessions"))) {
     if (sessionTitle(ctx, sessionId) === null) continue;
     bySession[sessionId] = [...(bySession[sessionId] ?? []), chipFor(ctx, threadId)];
   }
-  ctx.api.show(bySession, [statusChip(ctx)]);
+  // The status bar stays empty: the Helper's state is a row on the launch board.
+  ctx.api.show(bySession, []);
   const unread = unreadCount(ctx);
   ctx.api.flag(
     LAUNCH_ID,

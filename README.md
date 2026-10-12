@@ -7,7 +7,8 @@ after you approve the draft.
 **It needs the prifly Helper**, the browser extension that runs this plugin's
 requests inside your own signed-in browser. Install it and pair it with prifly
 in Settings → Browser Helper. Without it the launcher shows one row, "Set up
-the prifly Helper", and the status bar says "LinkedIn: Helper not installed".
+the prifly Helper" whose line says what is missing. The status bar is never
+used.
 There is no LinkedIn app to register and no password or token to give anyone.
 
 ## What you get
@@ -23,8 +24,9 @@ There is no LinkedIn app to register and no password or token to give anyone.
   `linkedin_send_message`. A send shows you the draft in a dialog, which you
   may edit; nothing goes until you confirm. The same text to the same person
   is refused for 12 hours.
-- **A status-bar chip** in one fixed place: "LinkedIn · N unread", or the
-  reason nothing is happening ("Helper offline", "needs pairing", "not
+- **The Helper's state on the board**, not in the status bar: a "prifly Helper
+  connected · N unread" row and "Check for new messages now" under the board,
+  or one row saying what is missing ("Helper offline", "needs pairing", "not
   installed", "Sign in to LinkedIn in your browser").
 
 ## Staying on the safe side of LinkedIn
@@ -47,7 +49,7 @@ minutes, or when you pick the sign-in row on the board.
 | `tools.ts`, `send-tool.ts`, `tool-kit.ts` | The six tools |
 | `poller.ts` | The timed inbox read, `pollNow()` and the dead-session re-check |
 | `board.ts`, `launch-prompt.ts` | The board, a thread opened whole, the launch prompt |
-| `chips.ts` | The status-bar chip and the session chips |
+| `chips.ts` | The session chips, and the Helper-state text the board shows |
 | `inbox.ts`, `profiles.ts`, `format.ts` | The cached inbox and threads, kept profiles, plain formatting |
 | `client.ts` and its neighbours | The LinkedIn client: recipes, parsing, pacing, the dead-session rule, the send guard |
 | `helper.ts` | The only module that touches `api.helper` |

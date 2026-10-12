@@ -2,7 +2,7 @@
  * Your LinkedIn inbox, in prifly, through the prifly Helper.
  *
  * `activate` sets the pacing, registers the six `linkedin_*` tools, starts the
- * poller and draws the status-bar chip; the other exports answer the launcher
+ * poller and draws the session chips (the status bar stays empty); the other exports answer the launcher
  * "From a LinkedIn conversation…" (`choices`, `open`, `launch`, `launched`)
  * and the chips' menus (`action`). Types come from `@prifly/extension-api`
  * with `import type`, so nothing of it is loaded at run time.

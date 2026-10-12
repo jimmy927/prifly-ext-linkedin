@@ -205,7 +205,8 @@ export function fakeApi(
     sessions: [],
   };
   const script = options.dialog;
-  const api: ExtensionApi & { helper?: HelperApi } = {
+  // The extension keeps its own HelperApi shape (see helper.ts), not the package's ExtensionHelperApi.
+  const api: Omit<ExtensionApi, "helper"> & { helper?: HelperApi } = {
     ...(options.helper === undefined ? {} : { helper: options.helper }),
     features: ["settings", "start-session", "session-lookup"],
     ...(options.settings === undefined ? {} : { settings: options.settings }),
@@ -235,6 +236,7 @@ export function fakeApi(
     },
     start: async () => ({ started: false, reason: "A fake api starts no session." }),
     snooze: () => undefined,
+    openUrl: async () => false,
     dialog: (async (spec: DialogSpec) => {
       fake.dialogs.push(spec);
       if (script === undefined) return spec.text;
@@ -246,10 +248,11 @@ export function fakeApi(
     if (tool === undefined) throw new Error(`No tool ${name} registered`);
     const ctx = {
       session: "fake-session",
+      scratchpad: process.cwd(),
       pick: async () => pick,
       signal: new AbortController().signal,
     };
     return tool.call(args, ctx);
   };
-  return { api, tools: () => tools, callTool, ...fake };
+  return { api: api as unknown as ExtensionApi, tools: () => tools, callTool, ...fake };
 }
