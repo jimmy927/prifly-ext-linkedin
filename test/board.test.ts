@@ -355,7 +355,7 @@ test("“Open thread in the browser” opens the thread's address through the He
   expect(r.helper.tabs).toEqual([
     {
       url: `https://www.linkedin.com/messaging/thread/${THREAD}/`,
-      options: { match: "exact", active: true },
+      options: { match: "exact", active: true, site: "linkedin" },
     },
   ]);
 });

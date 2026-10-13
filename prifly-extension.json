@@ -6,7 +6,7 @@
   "main": "index.ts",
   "prompt": "prompt.md",
   "helper": {
-    "sites": ["www.linkedin.com"],
+    "sites": ["https://www.linkedin.com/*"],
     "why": "Reads your LinkedIn messages, the people in them and their profiles, and sends a reply you approved, through your own signed-in browser."
   },
   "launch": [

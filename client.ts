@@ -482,7 +482,10 @@ export class LinkedIn {
       return fail("offline", "The prifly Helper is not connected to a browser.");
     let value: unknown;
     try {
-      ({ value } = await this.helper.run(url, code, { waitFor: { selector: "main" } }));
+      ({ value } = await this.helper.run(url, code, {
+        site: SITE,
+        waitFor: { selector: "main" },
+      }));
     } catch (caught) {
       return unavailable(what, caught instanceof Error ? caught.message : String(caught));
     }

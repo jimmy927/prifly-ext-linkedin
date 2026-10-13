@@ -87,8 +87,12 @@ test("captureIds opens both pages, reads their GraphQL requests and saves the id
     "https://www.linkedin.com/search/results/people/?keywords=engineer",
   );
   expect(fake.runs.map((each) => each.options)).toEqual([
-    { waitFor: { selector: "main" } },
-    { waitFor: { selector: "main" } },
+    { site: "linkedin", waitFor: { selector: "main" } },
+    { site: "linkedin", waitFor: { selector: "main" } },
+  ]);
+  expect(fake.tabs.map((each) => (each.options as { site?: string }).site)).toEqual([
+    "linkedin",
+    "linkedin",
   ]);
   const saved = store.read("query-ids");
   expect(saved?.search).toEqual({

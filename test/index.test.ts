@@ -65,7 +65,7 @@ test("the manifest: the Helper site, the launcher, the settings, and nothing of 
   const manifest = JSON.parse(
     readFileSync(join(import.meta.dir, "..", "prifly-extension.json"), "utf8"),
   );
-  expect(manifest.helper.sites).toEqual(["www.linkedin.com"]);
+  expect(manifest.helper.sites).toEqual(["https://www.linkedin.com/*"]);
   expect(manifest.helper.why.length).toBeGreaterThan(20);
   expect(manifest.launch).toMatchObject([
     { id: "conversation", label: "From a LinkedIn conversation…", icon: "linkedin" },

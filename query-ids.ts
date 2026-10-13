@@ -10,6 +10,7 @@
  */
 
 import type { HelperApi, HelperTab } from "./helper";
+import { SITE } from "./pace";
 import { isDeadUrl } from "./session";
 import type { QueryIdEntry, QueryIdsFile, StateStore } from "./state";
 
@@ -143,8 +144,11 @@ async function namesOn(
   helper: HelperApi,
   url: string,
 ): Promise<{ names: string[]; signedOut: boolean }> {
-  const tab: HelperTab = await helper.tab(url, { match: "exact", active: false });
-  const { value } = await helper.run(tab, RESOURCES_CODE, { waitFor: { selector: "main" } });
+  const tab: HelperTab = await helper.tab(url, { match: "exact", active: false, site: SITE });
+  const { value } = await helper.run(tab, RESOURCES_CODE, {
+    site: SITE,
+    waitFor: { selector: "main" },
+  });
   const record =
     typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
   const list = Array.isArray(value) ? value : (record as { names?: unknown } | null)?.names;

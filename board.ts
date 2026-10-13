@@ -25,6 +25,7 @@ import {
   threadEntry,
 } from "./inbox";
 import { launchPrompt, SEND_RULE, sessionName } from "./launch-prompt";
+import { SITE } from "./pace";
 import { pollNow, recoverNow } from "./poller";
 
 const KEY = {
@@ -194,7 +195,7 @@ async function requireConversation(ctx: Ctx, key: string): Promise<Conversation>
 async function openInBrowser(ctx: Ctx, url: string): Promise<boolean> {
   if (ctx.helper === null || helperState(ctx) !== "connected") return false;
   try {
-    await ctx.helper.tab(url, { match: "exact", active: true });
+    await ctx.helper.tab(url, { match: "exact", active: true, site: SITE });
     return true;
   } catch {
     return false;

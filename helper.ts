@@ -58,6 +58,8 @@ export type HelperFetchResult = HelperResponse | HelperUnknown;
 export type HelperTab = { tabId: number };
 
 export type HelperRunOptions = {
+  /** The pace lane; without it the host uses the page's hostname. */
+  site?: string;
   waitFor?: "load" | { selector: string; timeoutMs?: number };
   world?: "USER_SCRIPT" | "MAIN";
   timeoutMs?: number;
@@ -75,7 +77,7 @@ export type HelperApi = {
   fetch: (request: HelperRequest, options?: HelperFetchOptions) => Promise<HelperFetchResult>;
   tab: (
     url: string,
-    options?: { match?: "origin" | "prefix" | "exact"; active?: boolean },
+    options?: { match?: "origin" | "prefix" | "exact"; active?: boolean; site?: string },
   ) => Promise<HelperTab>;
   /** Runs `code` in a page; its last expression (a promise is fine) must be JSON. */
   run: (
