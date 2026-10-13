@@ -1,6 +1,7 @@
 {
   "name": "prifly-ext-linkedin",
   "private": true,
+  "license": "FSL-1.1-ALv2",
   "type": "module",
   "description": "A prifly extension: your LinkedIn messages, people and profiles, through the prifly Helper in your own browser.",
   "scripts": {
