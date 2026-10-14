@@ -36,37 +36,67 @@ function absolute(target: string): string {
   return `${ORIGIN}${target.startsWith("/") ? "" : "/"}${target}`;
 }
 
+/**
+ * LinkedIn's empty-state card ("No notifications yet"): the urn
+ * `urn:li:fsd_notificationCard:(emptySectionCard,…)` that `metadata` names as
+ * `*emptySectionCard`, with no `publishedAt`. It comes in `included[]` beside
+ * the real cards, so it is told apart here.
+ */
+function isEmptyState(card: Rec, emptyUrn: string): boolean {
+  const urn = str(card["entityUrn"]);
+  return (urn !== "" && urn === emptyUrn) || urn.includes("(emptySectionCard,");
+}
+
+/** `contentPrimaryText`: a list of texts in the live decoration, one text in older answers. */
+function textsOf(value: unknown): string[] {
+  return Array.isArray(value) ? value.map(textOf) : [textOf(value)];
+}
+
 function notificationOf(card: Rec): Notification | null {
-  const text = [textOf(card["headline"]), textOf(card["contentPrimaryText"])]
+  const text = [textOf(card["headline"]), ...textsOf(card["contentPrimaryText"])]
     .filter((part) => part !== "")
     .join(" — ");
-  if (text === "") return null;
+  const at = num(card["publishedAt"]);
+  if (text === "" || at === null) return null;
   return {
     text,
-    at: num(card["publishedAt"]) ?? 0,
+    at,
     read: card["read"] === true,
     kind: /^urn:li:fsd_notificationCard:\(([A-Z_]+),/.exec(str(card["entityUrn"]))?.[1] ?? "",
     url: absolute(str(recordAt(card, "cardAction")?.["actionTarget"])),
   };
 }
 
-/** A page of notifications, newest first, and how many LinkedIn counts as unseen. */
+/**
+ * A page of notifications, newest first, how many LinkedIn counts as unseen,
+ * and, when LinkedIn sent its empty-state card, that card's headline
+ * ("No notifications yet"). A card without `publishedAt` is never a
+ * notification.
+ */
 export function parseNotifications(body: unknown): {
   notifications: Notification[];
   unseen: number | null;
   nextStart: number | null;
+  emptyState: string | null;
 } {
+  const metadata = recordAt(collectionOf(body), "metadata");
+  const emptyUrn = str(metadata?.["*emptySectionCard"]);
   const notifications: Notification[] = [];
+  let emptyState: string | null = null;
   for (const card of elementsOf(body, ".notifications.Card")) {
+    if (isEmptyState(card, emptyUrn)) {
+      emptyState = textOf(card["headline"]);
+      continue;
+    }
     const notification = notificationOf(card);
     if (notification !== null) notifications.push(notification);
   }
   notifications.sort((a, b) => b.at - a.at);
-  const metadata = recordAt(collectionOf(body), "metadata");
   return {
     notifications,
     unseen: num(metadata?.["numUnseen"]),
     nextStart: num(metadata?.["nextStart"]),
+    emptyState,
   };
 }
 

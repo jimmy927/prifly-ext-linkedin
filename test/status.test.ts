@@ -3,10 +3,9 @@ import { refreshStatus, STATUS_EVERY_MS, statusLine } from "../status";
 import { conv, extRig, seed } from "./ext-rig";
 import { DEAD_999, DEFAULT_ROUTES, includes } from "./fake-helper";
 
-const COUNT =
-  '0:{"key":{"value":"totalConnectionsCount"},"value":{"$case":"intValue","intValue":812}}';
+const COUNT = { data: { numConnections: 812 }, included: [] };
 const routes = [
-  { when: includes("invite-connect/connections"), reply: { body: COUNT } },
+  { when: includes("relationships/connectionsSummary"), reply: { body: COUNT } },
   ...DEFAULT_ROUTES,
 ];
 
@@ -39,7 +38,7 @@ test("LinkedIn is asked at most every 15 minutes", async () => {
   // The inbox again; the connection count only once a day.
   const later = r.helper.fetches.slice(calls).map((f) => f.request.url);
   expect(later.some((url) => url.includes("messengerConversations"))).toBe(true);
-  expect(later.some((url) => url.includes("invite-connect"))).toBe(false);
+  expect(later.some((url) => url.includes("connectionsSummary"))).toBe(false);
 });
 
 test("a fresh inbox read by a tool is not read again for the line", async () => {

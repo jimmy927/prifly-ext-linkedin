@@ -32,18 +32,17 @@ A 401, 403 or 999, a 200 whose JSON says `status: 403`, or a final url on
 |---|---|---|
 | me, conversations, messages, send message | ODI recipes (`conversation.py`, `message.py`, `profile.py`), live in ODI | ODI, in production |
 | people search, profile + contact info | ODI recipes (`search.py`, `contactinfo.py`); query ids rotate | ODI, in production |
-| connection count, connection list | ODI `connection.py` (RSC) | ODI, in production |
+| connection count | Voyager `relationships/connectionsSummary` | verified live 2026-10-14 |
+| connection list | ODI `connection.py` (RSC) | ODI, in production |
 | invitations received, send invitation | ODI `invitation.py`, `invite.py` | ODI, in production |
-| notifications | recorded web-client call, ODI `docs/linkedin-page-load/calls/0026_…NotificationCards.json` | recorded 2025-10-18; not run by this plugin live |
+| notifications | recorded web-client call, ODI `docs/linkedin-page-load/calls/0026_…NotificationCards.json` | recorded 2025-10-18; verified live 2026-10-14 (empty-state answer, see below) |
 | feed | recorded web-client call, ODI `docs/linkedin-page-load/calls/26_GET_voyagerFeedDashMainFeed….json` | recorded 2025-10-18; not run by this plugin live |
 | image upload slot, upload PUT | LinkedIn's bundle (`vector/utils/media-upload-metadata-request`), ODI `media_upload.py` for the message form | **unverified** |
 | create post | LinkedIn's bundle (`sharing-shared/utils/share-create-request`, `graphql-queries/mutations/sharing/post-create.graphql`) | **unverified** |
 
-No live capture was made for this version (2026-10-14): the writer's
-environment had no way to call the reader's paired Helper (prifly exposes it
-only to a running extension, and no dev route or MCP tool reaches it), and a
-post must not be published to find out. The first live check is the
-orchestrator's step 3: one read of each, and a post cancelled at the card.
+The notifications and connection-count reads were run live on 2026-10-14
+through `linkedin_api` (GETs only). The upload and the post have not been
+sent live: a post must not be published to find out.
 
 ## Query ids
 
@@ -76,23 +75,43 @@ not rotate this way and stay hardcoded, as in ODI.
 
 ## Notifications
 
-Recorded 2025-10-18 from the web client (ODI `docs/linkedin-page-load`).
+Recorded 2025-10-18 from the web client (ODI `docs/linkedin-page-load`);
+verified live 2026-10-14.
 
     GET /voyager/api/voyagerIdentityDashNotificationCards
         ?decorationId=com.linkedin.voyager.dash.deco.identity.notifications.CardsCollectionWithInjectionsNoPills-24
-        &count=10&q=filterVanityName[&start=10]
+        &count=10&q=filterVanityName&filterVanityName=all[&start=10]
 
 - Headers: the graphql preset, plus `x-li-deco-include-micro-schema: true`
   (the web client also sent `x-li-track` and `x-li-page-instance`, left out).
 - No rotating query id; the decoration's `-24` may move with a build.
+  `filterVanityName` is the pill: `all` (what the plugin asks), `my_posts_all`,
+  …; without it LinkedIn answers the `all` filter too.
 - Answer (normalized JSON): `data.metadata.numUnseen`, `data.metadata.nextStart`,
   `data["*elements"]` → `included[]` of `$type`
   `com.linkedin.voyager.dash.identity.notifications.Card`, each with
-  `headline.text`, `contentPrimaryText.text` (often null), `publishedAt`
-  (epoch ms), `read`, `cardAction.actionTarget` (a path such as
-  `/feed/?highlightedUpdateUrn=…`), `entityUrn`
+  `headline.text`, `contentPrimaryText` (a list of texts in this decoration,
+  often null), `publishedAt` (epoch ms), `read`, `cardAction.actionTarget` (a
+  path such as `/feed/?highlightedUpdateUrn=…`), `entityUrn`
   `urn:li:fsd_notificationCard:(<KIND>,urn:li:uniqueSuffix:(…))` with kinds
   like `BIRTHDAY_PROP`, `REACTIONS_BY_YOUR_NETWORK`, `JOB_CHANGE_PROP`.
+- Nothing to show (live 2026-10-14): HTTP 200, `data.elements: []`,
+  `metadata.numUnseen: 0`, `metadata["*emptySectionCard"]` =
+  `urn:li:fsd_notificationCard:(emptySectionCard,empty_section_card)`, and in
+  `included[]` that empty-state `Card` (`headline` "No notifications yet",
+  `publishedAt: null`, `read: null`, action "Build your network" →
+  `/mynetwork/`), a `NotificationBanner` collection (the Windows-app banner)
+  and the `NotificationFilter` (`vanityName: "all"`). The plugin never counts
+  the empty-state card, or any card without `publishedAt`, as a notification;
+  it quotes its headline instead.
+- The web client's notifications page is now a flagship-web SDUI screen
+  (`GET /flagship-web/notifications/`, RSC or server-rendered HTML,
+  500–700 kB, screen `com.linkedin.sdui.flagshipnav.notifications.Notifications`).
+  On 2026-10-14 its server-rendered HTML showed the same empty state for the
+  same session ("0 notifications", "No notifications yet" under All), so
+  the REST call above answers what LinkedIn's own page shows; the plugin
+  keeps it. The `my_posts_all` filter answered its own empty state
+  ("No new post activities") the same day.
 
 ## Feed
 
@@ -179,7 +198,7 @@ The plugin refuses an upload url that is not on www.linkedin.com.
 | send message | `POST /voyager/api/voyagerMessagingDashMessengerMessages?action=createMessage`, body `{message:{body:{attributes:[],text},originToken,renderContentUnions:[]},mailboxUrn,trackingId,dedupeByClientGeneratedToken:false,hostRecipientUrns:[<profile urn>]}` |
 | people search | `GET /voyager/api/graphql?includeWebMetadata=true&variables=(start:<n>,count:10,query:(keywords:<quoted>,flagshipSearchIntent:SEARCH_SRP,queryParameters:List((key:resultType,value:List(PEOPLE)))))&queryId=voyagerSearchDashClusters.<id>` |
 | profile + contact info | `GET /voyager/api/graphql?includeWebMetadata=true&variables=(memberIdentity:<vanity>)&queryId=voyagerIdentityDashProfiles.<id>`; the target's `Profile` in `included[]` carries `emailAddress.emailAddress`, `phoneNumbers[].phoneNumber.number`, `websites[].url` |
-| connection count | `POST /flagship-web/mynetwork/invite-connect/connections` (rsc), body `NavigateToScreen … Connections`; answer: RSC lines, the state `totalConnectionsCount` |
+| connection count (not ODI's; verified live 2026-10-14) | `GET /voyager/api/relationships/connectionsSummary`, graphql preset; answer `{ data: { numConnections: <n>, $type: …ConnectionsSummary, entityUrn: "urn:li:fs_relConnectionsSummary:<profile id>", …Facets: null }, included: [] }`. It replaces ODI's `POST /flagship-web/mynetwork/invite-connect/connections` (rsc), whose answer held no `totalConnectionsCount` for the plugin on 2026-10-14. |
 | connections | `POST /flagship-web/rsc-action/actions/pagination?sduiid=com.linkedin.sdui.pagers.mynetwork.connectionsList` (rsc without `x-li-rsc-stream`), ODI's pagination body with `startIndex`; answer: RSC lines with vanity names, names, "Connected on …" |
 | invitations received | `POST /flagship-web/mynetwork/invitation-manager/received` (rsc), body `NavigateToScreen … InvitationManagerReceived`; answer: RSC lines, each accept button's payload (`invitationUrn.invitationId`, `profileUrn.profileId`, `firstName`, `lastName`) |
 | send invitation | `POST /voyager/api/voyagerRelationshipsDashMemberRelationships?action=verifyQuotaAndCreateV2`, rest preset + `x-li-page-instance: urn:li:page:d_flagship3_profile_view_base;<ms>`, body `{invitee:{inviteeUnion:{memberProfile:"urn:li:fsd_profile:<id>"}}, customMessage?}` (note ≤ 200 characters, no key without a note); answer `value.invitationUrn` |

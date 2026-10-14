@@ -1,9 +1,9 @@
 /**
  * The reader's network: connections, received invitations and sending one.
  * Ported from ODI's `recipes/connection.py`, `invitation.py` and `invite.py`;
- * the bodies are ODI's, key for key. The connection and invitation reads are
- * flagship-web React Server Components calls (RSC): their answers are
- * line-delimited JSON that `rsc.ts` reads.
+ * the bodies are ODI's, key for key. The connection list and invitation reads
+ * are flagship-web React Server Components calls (RSC): their answers are
+ * line-delimited JSON that `rsc.ts` reads. The count is a Voyager GET.
  */
 
 import { API, ORIGIN, type Recipe, recipe } from "./voyager";
@@ -13,19 +13,14 @@ const CONNECTIONS_PAGER = "com.linkedin.sdui.pagers.mynetwork.connectionsList";
 /** LinkedIn's connection list page size, as ODI steps through it. */
 export const CONNECTIONS_PAGE = 10;
 
-/** ODI's `fetch_connection_count`: the Connections screen, whose answer holds `totalConnectionsCount`. */
+/**
+ * The reader's connection count: the Voyager `connectionsSummary`, a plain
+ * GET whose answer's `data.numConnections` is the count (verified live
+ * 2026-10-14). It replaces ODI's flagship-web Connections screen (a POST),
+ * whose answer held no `totalConnectionsCount` for the plugin that day.
+ */
 export function connectionCount(): Recipe {
-  return recipe("rsc", "POST", `${ORIGIN}/flagship-web/mynetwork/invite-connect/connections`, {
-    $type: "proto.sdui.actions.core.NavigateToScreen",
-    screenId: "com.linkedin.sdui.flagshipnav.mynetwork.Connections",
-    pageKey: "people_connections",
-    presentationStyle: "PresentationStyle_FULL_PAGE",
-    presentation: {
-      $case: "fullPage",
-      fullPage: { $type: "proto.sdui.actions.core.presentation.FullPagePresentation" },
-    },
-    title: "Connections",
-  });
+  return recipe("graphql", "GET", `${API}/relationships/connectionsSummary`);
 }
 
 const SORT_BINDING = {

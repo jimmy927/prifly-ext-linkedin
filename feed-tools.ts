@@ -40,6 +40,14 @@ function updateBlock(update: FeedUpdate, index: number): string {
     .join("\n");
 }
 
+/** The answer for a page with no notifications, quoting LinkedIn's empty-state card when it sent one. */
+function noNotifications(start: number, emptyState: string | null): string {
+  if (start > 0) return `No notifications from ${start} on.`;
+  return emptyState === null || emptyState === ""
+    ? "LinkedIn answered no notifications."
+    : `LinkedIn shows no notifications: its notifications page says “${emptyState}”.`;
+}
+
 /** The image at `path`, read for upload, or why not. */
 function imageAt(path: string): { ok: true; image: Image } | { ok: false; message: string } {
   if (!isAbsolute(path)) return { ok: false, message: "Give the image as an absolute path." };
@@ -137,8 +145,8 @@ export function feedTools(ctx: Ctx): ExtensionTool[] {
         const start = Math.max(0, whole(args, "start") ?? 0);
         const read = await notifications(client, start, count);
         if (!read.ok) return read.message;
-        const { notifications: list, unseen, nextStart } = read.value;
-        if (list.length === 0) return "No notifications.";
+        const { notifications: list, unseen, nextStart, emptyState } = read.value;
+        if (list.length === 0) return noNotifications(start, emptyState);
         const now = ctx.now();
         return [
           `${list.length} notifications${unseen === null ? "" : ` (${unseen} unseen)`}, newest first:`,

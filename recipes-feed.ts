@@ -12,13 +12,17 @@ import { API, quote, type Recipe, recipe } from "./voyager";
 export const NOTIFICATIONS_DECORATION =
   "com.linkedin.voyager.dash.deco.identity.notifications.CardsCollectionWithInjectionsNoPills-24";
 
-/** The reader's notifications, newest first: REST, no rotating query id. */
+/**
+ * The reader's notifications, newest first: REST, no rotating query id, the
+ * "All" filter. Run live 2026-10-14: it answers what LinkedIn's own
+ * notifications page shows, its empty-state card included.
+ */
 export function notifications(start: number, count: number): Recipe {
   const from = start > 0 ? `&start=${start}` : "";
   return recipe(
     "graphql",
     "GET",
-    `${API}/voyagerIdentityDashNotificationCards?decorationId=${NOTIFICATIONS_DECORATION}&count=${count}&q=filterVanityName${from}`,
+    `${API}/voyagerIdentityDashNotificationCards?decorationId=${NOTIFICATIONS_DECORATION}&count=${count}&q=filterVanityName&filterVanityName=all${from}`,
     undefined,
     { "x-li-deco-include-micro-schema": "true" },
   );

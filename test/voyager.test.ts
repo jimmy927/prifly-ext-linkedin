@@ -127,14 +127,15 @@ test("no recipe carries Origin, Referer or a csrf token as a header: the client 
 });
 
 test("ODI's network recipes: connection count, connections, invitations, invite", () => {
-  expect(network.connectionCount()).toMatchObject({
-    url: "https://www.linkedin.com/flagship-web/mynetwork/invite-connect/connections",
-    method: "POST",
+  expect(network.connectionCount()).toEqual({
+    url: "https://www.linkedin.com/voyager/api/relationships/connectionsSummary",
+    method: "GET",
     headers: {
-      "Content-Type": "application/json",
-      Accept: "text/x-rsc",
-      "x-li-rsc-stream": "true",
+      accept: "application/vnd.linkedin.normalized+json+2.1",
+      "x-restli-protocol-version": "2.0.0",
+      "x-li-lang": "en_US",
     },
+    kind: "graphql",
   });
   const page = network.connections(20);
   expect(page.url).toBe(
@@ -167,7 +168,7 @@ test("ODI's network recipes: connection count, connections, invitations, invite"
 
 test("feed and posting recipes: notifications, the main feed, the upload slot and post-create", () => {
   expect(feed.notifications(0, 10).url).toBe(
-    "https://www.linkedin.com/voyager/api/voyagerIdentityDashNotificationCards?decorationId=com.linkedin.voyager.dash.deco.identity.notifications.CardsCollectionWithInjectionsNoPills-24&count=10&q=filterVanityName",
+    "https://www.linkedin.com/voyager/api/voyagerIdentityDashNotificationCards?decorationId=com.linkedin.voyager.dash.deco.identity.notifications.CardsCollectionWithInjectionsNoPills-24&count=10&q=filterVanityName&filterVanityName=all",
   );
   expect(feed.feed(0, 3, "55182db30ea9496ed9853e2ec11209cc").url).toBe(
     "https://www.linkedin.com/voyager/api/graphql?includeWebMetadata=true&variables=(start:0,count:3,sortOrder:MEMBER_SETTING)&queryId=voyagerFeedDashMainFeed.55182db30ea9496ed9853e2ec11209cc",

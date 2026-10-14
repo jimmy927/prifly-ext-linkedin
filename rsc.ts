@@ -1,8 +1,9 @@
 /**
  * LinkedIn's flagship-web answers are React Server Components streams: one
  * value per line, `<id>:<json>` (`2:I[…]` for a component). These read the
- * three ODI reads out of them, ported from ODI's `extractors/connection.py`,
- * `extractors/invitation.py` and `odi_linkedin_api/rsc_connection_parser.py`
+ * connection list and the invitations out of them, ported from ODI's
+ * `extractors/connection.py`, `extractors/invitation.py` and
+ * `odi_linkedin_api/rsc_connection_parser.py`
  * (English dates only; a line that is not JSON is skipped).
  */
 
@@ -33,30 +34,6 @@ function walk(value: unknown, visit: (record: Rec) => boolean): void {
   }
   if (!isRecord(value) || visit(value)) return;
   for (const each of Object.values(value)) walk(each, visit);
-}
-
-/** ODI's `extract_connection_count`: the `totalConnectionsCount` state's int value. */
-export function parseConnectionCount(body: string): number | null {
-  let found: number | null = null;
-  for (const value of rscValues(body)) {
-    walk(value, (record) => {
-      const key = record["key"];
-      const given = record["value"];
-      if (
-        found === null &&
-        isRecord(key) &&
-        key["value"] === "totalConnectionsCount" &&
-        isRecord(given) &&
-        given["$case"] === "intValue" &&
-        typeof given["intValue"] === "number"
-      ) {
-        found = given["intValue"];
-      }
-      return found !== null;
-    });
-    if (found !== null) return found;
-  }
-  return null;
 }
 
 export type Connection = {

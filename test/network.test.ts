@@ -1,26 +1,34 @@
 /**
- * The flagship-web (RSC) reads: invented streams in the shapes ODI's
+ * The network reads: invented flagship-web (RSC) streams in the shapes ODI's
  * extractors read (`extractors/connection.py`, `invitation.py`,
- * `rsc_connection_parser.py`), with no real person in them.
+ * `rsc_connection_parser.py`) and a trimmed live `connectionsSummary`, with
+ * no real person in them.
  */
 
 import { expect, test } from "bun:test";
-import { parseConnectionCount, parseConnections, parseInvitations, rscValues } from "../rsc";
+import { parseConnectionsSummary } from "../network";
+import { parseConnections, parseInvitations, rscValues } from "../rsc";
 import { extRig } from "./ext-rig";
 import { DEFAULT_ROUTES, includes } from "./fake-helper";
 
 const line = (id: string, value: unknown) => `${id}:${JSON.stringify(value)}`;
 
-const COUNT_STREAM = [
+const MIXED_STREAM = [
   '1:I["(app)/page",["chunk"],"default"]',
   "2:T12,not json at all",
-  line("3", {
-    states: [
-      { key: { value: "somethingElse" }, value: { $case: "intValue", intValue: 1 } },
-      { key: { value: "totalConnectionsCount" }, value: { $case: "intValue", intValue: 812 } },
-    ],
-  }),
+  line("3", { states: [{ key: { value: "somethingElse" } }] }),
 ].join("\n");
+
+/** The connectionsSummary answer, trimmed from the live one of 2026-10-14 (its facets are all null). */
+const CONNECTIONS_SUMMARY = {
+  data: {
+    numConnections: 812,
+    industryFacets: null,
+    $type: "com.linkedin.voyager.relationships.shared.connection.ConnectionsSummary",
+    entityUrn: "urn:li:fs_relConnectionsSummary:ACoAAFakeReader",
+  },
+  included: [],
+};
 
 const CONNECTIONS_STREAM = [
   line("0", [
@@ -63,12 +71,14 @@ const INVITATIONS_STREAM = [
 ].join("\n");
 
 test("rscValues reads every JSON line, component lines included, and skips text chunks", () => {
-  expect(rscValues(COUNT_STREAM)).toHaveLength(2);
+  expect(rscValues(MIXED_STREAM)).toHaveLength(2);
 });
 
-test("the connection count is the totalConnectionsCount state, as ODI reads it", () => {
-  expect(parseConnectionCount(COUNT_STREAM)).toBe(812);
-  expect(parseConnectionCount("0:{}")).toBeNull();
+test("the connection count is the connectionsSummary's numConnections", () => {
+  expect(parseConnectionsSummary(CONNECTIONS_SUMMARY)).toBe(812);
+  expect(parseConnectionsSummary({ numConnections: 9 })).toBe(9);
+  expect(parseConnectionsSummary({ data: { numConnections: null } })).toBeNull();
+  expect(parseConnectionsSummary(null)).toBeNull();
 });
 
 test("connections: names from payloads or the picture label, headlines and dates by order", () => {
@@ -94,10 +104,10 @@ test("invitations: one per invitation id, from the accept payload", () => {
   ]);
 });
 
-test("the network tools read ODI's RSC calls and keep the count for the status line", async () => {
+test("the network tools read their calls and keep the count for the status line", async () => {
   const r = extRig({
     routes: [
-      { when: includes("invite-connect/connections"), reply: { body: COUNT_STREAM } },
+      { when: includes("relationships/connectionsSummary"), reply: { body: CONNECTIONS_SUMMARY } },
       { when: includes("connectionsList"), reply: { body: CONNECTIONS_STREAM } },
       { when: includes("invitation-manager/received"), reply: { body: INVITATIONS_STREAM } },
       ...DEFAULT_ROUTES,

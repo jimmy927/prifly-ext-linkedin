@@ -7,20 +7,21 @@
 import { jsonBody, type LinkedIn } from "./client";
 import { fail, type Result } from "./failure";
 import { bodyText } from "./helper";
+import { isRecord, num, recordAt } from "./json";
 import * as network from "./recipes-network";
-import {
-  type Connection,
-  type Invitation,
-  parseConnectionCount,
-  parseConnections,
-  parseInvitations,
-} from "./rsc";
+import { type Connection, type Invitation, parseConnections, parseInvitations } from "./rsc";
+
+/** The `numConnections` of a `connectionsSummary` answer: under `data` (normalized JSON) or at the top. */
+export function parseConnectionsSummary(body: unknown): number | null {
+  const summary = recordAt(body, "data") ?? (isRecord(body) ? body : null);
+  return num(summary?.["numConnections"]);
+}
 
 /** How many connections the reader has; kept in `status.json` for the status line. */
 export async function connectionCount(client: LinkedIn): Promise<Result<number>> {
   const read = await client.call(network.connectionCount());
   if (!read.ok) return read;
-  const count = parseConnectionCount(bodyText(read.value));
+  const count = parseConnectionsSummary(jsonBody(read.value));
   if (count === null) return fail("error", "LinkedIn's reply held no connection count.");
   client.store.update("status", (status) => ({
     ...status,
