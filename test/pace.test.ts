@@ -2,16 +2,17 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { allow, dayOf, inActiveHours, remaining, setupPacing } from "../pace";
-import { StateStore, storeIn } from "../state";
+import { allow, dayOf, remaining, setupPacing } from "../pace";
+import { NO_COUNTS, StateStore, storeIn } from "../state";
 import { fakeHelper } from "./fake-helper";
 import { freshIds, NOON, rig, tempStore } from "./util";
 
-test("setupPacing sets the linkedin lane: 25 s apart, 20% jitter, 60 an hour", () => {
+test("setupPacing: the linkedin lane 25 s apart, 20% jitter, 60 an hour; the script lane a second apart", () => {
   const fake = fakeHelper();
   setupPacing(fake.api);
   expect(fake.paced).toEqual([
     { site: "linkedin", options: { gapMs: 25000, jitter: 0.2, maxPerHour: 60 } },
+    { site: "licdn", options: { gapMs: 1000, jitter: 0.2, maxPerHour: 120 } },
   ]);
 });
 
@@ -42,6 +43,17 @@ test("allow: searches stop at 20 a day and need 60 s between them", () => {
   });
 });
 
+test("allow: the day caps of the writes — 30 messages, 15 invitations, 5 posts, 20 linkedin_api writes", () => {
+  const caps = { send: 30, invite: 15, post: 5, write: 20 } as const;
+  for (const [kind, cap] of Object.entries(caps) as [keyof typeof caps, number][]) {
+    const store = tempStore();
+    for (let n = 0; n < cap; n++) {
+      expect(allow(kind, {}, store, NOON + n * 60_000)).toEqual({ ok: true });
+    }
+    expect(allow(kind, {}, store, NOON + cap * 60_000)).toMatchObject({ ok: false, reason: "cap" });
+  }
+});
+
 test("allow: the settings change the caps; a new day resets the counters", () => {
   const store = tempStore();
   const settings = { profileViewsPerDay: 2, searchesPerDay: 1 };
@@ -56,7 +68,24 @@ test("allow: the settings change the caps; a new day resets the counters", () =>
   const tomorrow = NOON + 24 * 3_600_000;
   expect(dayOf(tomorrow)).not.toBe(dayOf(NOON));
   expect(allow("profile", settings, store, tomorrow)).toEqual({ ok: true });
-  expect(store.read("ledger").counts).toEqual({ profile: 1, search: 0, send: 0 });
+  expect(store.read("ledger").counts).toEqual({ ...NO_COUNTS, profile: 1 });
+});
+
+test("a ledger written before the write kinds existed still counts", () => {
+  const store = tempStore();
+  store.write("ledger", {
+    day: dayOf(NOON),
+    counts: { profile: 3, search: 1, send: 2 } as never,
+    lastAt: {},
+  });
+  expect(allow("post", {}, store, NOON)).toEqual({ ok: true });
+  expect(store.read("ledger").counts).toEqual({
+    ...NO_COUNTS,
+    profile: 3,
+    search: 1,
+    send: 2,
+    post: 1,
+  });
 });
 
 test("the client stops the 11th profile view of a day, with no eleventh fetch", async () => {
@@ -65,7 +94,7 @@ test("the client stops the 11th profile view of a day, with no eleventh fetch", 
   for (let n = 1; n <= 10; n++) {
     expect(await made.client.profile(`someone-${n}`)).toMatchObject({
       ok: true,
-      value: { name: "Elin Sjöberg", source: "graphql" },
+      value: { name: "Elin Sjöberg" },
     });
   }
   const profileFetches = () =>
@@ -76,7 +105,6 @@ test("the client stops the 11th profile view of a day, with no eleventh fetch", 
   expect(profileFetches()[0]?.request.url).toBe(
     `https://www.linkedin.com/voyager/api/graphql?includeWebMetadata=true&variables=(memberIdentity:someone-1)&queryId=voyagerIdentityDashProfiles.${"b".repeat(32)}`,
   );
-  expect(profileFetches()[0]?.options?.referer).toBe("https://www.linkedin.com/in/someone-1/");
 });
 
 test("the client stops the 21st search of a day, and a second one within 60 s", async () => {
@@ -86,9 +114,6 @@ test("the client stops the 21st search of a day, and a second one within 60 s", 
     ok: true,
     value: [{ name: "Elin Sjöberg" }, { name: "Mikael Dahl" }, { name: "Hanna Wiik" }],
   });
-  expect(made.fake.voyager()[0]?.options?.referer).toBe(
-    "https://www.linkedin.com/search/results/people/",
-  );
   made.time.advance(10_000);
   expect(await made.client.searchPeople("engineer")).toMatchObject({
     ok: false,
@@ -110,26 +135,6 @@ test("the client stops the 21st search of a day, and a second one within 60 s", 
   expect(searches[1]?.request.url).toContain("start:20,count:10");
 });
 
-test("inActiveHours: 08 to 22 by default, wrapping past midnight when from > to", () => {
-  const at = (hour: number) => new Date(2026, 9, 12, hour, 30);
-  expect([7, 8, 15, 21, 22, 23].map((hour) => inActiveHours(at(hour)))).toEqual([
-    false,
-    true,
-    true,
-    true,
-    false,
-    false,
-  ]);
-  expect([6, 12, 23, 3].map((hour) => inActiveHours(at(hour), 6, 4))).toEqual([
-    true,
-    true,
-    true,
-    true,
-  ]);
-  expect([4, 5].map((hour) => inActiveHours(at(hour), 6, 4))).toEqual([false, false]);
-  expect(inActiveHours(at(9), 10, 12)).toBe(false);
-});
-
 test("state: files are written whole through a rename, and unreadable ones read as defaults", () => {
   const dir = mkdtempSync(join(tmpdir(), "linkedin-atomic-"));
   const store = new StateStore(dir);
@@ -138,9 +143,9 @@ test("state: files are written whole through a rename, and unreadable ones read 
   expect(readdirSync(dir)).toEqual(["session.json"]);
   expect(store.read("session")).toEqual({ dead: { at: 1, status: 999 } });
   writeFileSync(join(dir, "ledger.json"), "{ not json");
-  expect(store.read("ledger").counts).toEqual({ profile: 0, search: 0, send: 0 });
-  writeFileSync(join(dir, "sessions.json"), "[1,2]");
-  expect(store.read("sessions")).toEqual({});
+  expect(store.read("ledger").counts).toEqual(NO_COUNTS);
+  writeFileSync(join(dir, "profiles.json"), "[1,2]");
+  expect(store.read("profiles")).toEqual({});
   // An older file gains the fields added since.
   writeFileSync(join(dir, "cache.json"), '{"fetchedAt": 5}');
   expect(store.read("cache")).toEqual({ fetchedAt: 5, conversations: [] });
@@ -148,7 +153,7 @@ test("state: files are written whole through a rename, and unreadable ones read 
 
 test("storeIn keeps its files under <folder>/state/", () => {
   const folder = mkdtempSync(join(tmpdir(), "linkedin-folder-"));
-  storeIn(folder).write("sessions", { "2-t": "session-1" });
-  expect(existsSync(join(folder, "state", "sessions.json"))).toBe(true);
-  expect(storeIn(folder).read("sessions")).toEqual({ "2-t": "session-1" });
+  storeIn(folder).write("status", { connections: 5 });
+  expect(existsSync(join(folder, "state", "status.json"))).toBe(true);
+  expect(storeIn(folder).read("status")).toEqual({ connections: 5 });
 });

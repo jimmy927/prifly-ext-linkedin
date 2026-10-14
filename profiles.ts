@@ -18,7 +18,12 @@ export async function profileOf(
 ): Promise<{ ok: true; card: ProfileCard } | { ok: false; message: string }> {
   const vanity = vanityFrom(urlOrVanity);
   const kept = ctx.store.read("profiles")[vanity];
-  if (kept !== undefined && ctx.now() - kept.at < PROFILE_TTL_MS) {
+  // A card kept by an older version has no contact info: it is read again.
+  if (
+    kept !== undefined &&
+    kept.card.contact !== undefined &&
+    ctx.now() - kept.at < PROFILE_TTL_MS
+  ) {
     return { ok: true, card: kept.card };
   }
   const read = await client.profile(urlOrVanity);

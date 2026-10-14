@@ -4,13 +4,20 @@
  * arguments to a request description; nothing here touches the network, so
  * the URLs, encodings and bodies can be tested as strings.
  *
- * Origin and Referer are not headers a page script may set: a recipe names
- * its `referer`, and the client passes it (and `ORIGIN`) to the Helper's
- * fetch, which applies them as a header rule.
+ * Every request carries ODI's header preset for its kind and, added by the
+ * client, the `csrf-token` (the JSESSIONID cookie without its quotes). Origin
+ * and Referer follow ODI's Chrome plugin rule (`chrome_plugin/src/
+ * background.ts`): `https://www.linkedin.com` and `https://www.linkedin.com/`
+ * on every call; a page script cannot set them, so the Helper applies them.
+ *
+ * The network, feed and posting recipes are in `recipes-network.ts` and
+ * `recipes-feed.ts`.
  */
 
 export const ORIGIN = "https://www.linkedin.com";
-const API = `${ORIGIN}/voyager/api`;
+/** ODI's Referer for every call. */
+export const REFERER = `${ORIGIN}/`;
+export const API = `${ORIGIN}/voyager/api`;
 const MESSAGING_GRAPHQL = `${API}/voyagerMessagingGraphQL/graphql`;
 
 /** The messaging query ids, hardcoded as in ODI's `recipes/conversation.py`. */
@@ -21,20 +28,33 @@ export const MESSAGING_QUERY_IDS = {
   messagesPage: "messengerMessages.1561582483b8a511147478d8c099b03d",
 } as const;
 
-/** `me` is a plain REST read, `graphql` a normalized-JSON read, `message` a send. */
-export type RecipeKind = "me" | "graphql" | "message";
+/**
+ * Which of ODI's header presets a call takes: `me` none, `graphql` a
+ * normalized-JSON read, `graphql-post` a GraphQL or REST write with a JSON
+ * body, `message` a send, `rest` a plain JSON write, `rsc` a flagship-web
+ * React Server Components call, `html` a page document, `upload` the bytes
+ * of a media upload (its headers come from LinkedIn's upload slot).
+ */
+export type RecipeKind =
+  | "me"
+  | "graphql"
+  | "graphql-post"
+  | "message"
+  | "rest"
+  | "rsc"
+  | "html"
+  | "upload";
 
 export type Recipe = {
   url: string;
-  method: "GET" | "POST";
-  /** The kind's preset, without the CSRF token: see `headersFor`. */
+  method: string;
+  /** The kind's preset and any extras, without the CSRF token: the client adds it. */
   headers: Record<string, string>;
   body?: string;
+  /** Bytes, base64: a media upload. */
+  bodyBase64?: string;
   kind: RecipeKind;
-  referer: string;
 };
-
-const MESSAGING_REFERER = `${ORIGIN}/messaging/`;
 
 /** ODI's `VOYAGER_GRAPHQL` (+ `x-li-lang`, which ODI's compose-option call also sends). */
 const GRAPHQL_PRESET: Record<string, string> = {
@@ -50,15 +70,65 @@ const MESSAGE_PRESET: Record<string, string> = {
   "x-restli-protocol-version": "2.0.0",
 };
 
-function presetFor(kind: RecipeKind): Record<string, string> {
-  if (kind === "graphql") return { ...GRAPHQL_PRESET };
-  if (kind === "message") return { ...MESSAGE_PRESET };
-  return {}; // ODI's `fetch_me_profile` sends no headers of its own.
+/** ODI's `VOYAGER_REST`. */
+const REST_PRESET: Record<string, string> = { "Content-Type": "application/json" };
+
+/** ODI's `VOYAGER_RSC`, with the `x-li-rsc-stream` its flagship-web calls add. */
+const RSC_PRESET: Record<string, string> = {
+  "Content-Type": "application/json",
+  Accept: "text/x-rsc",
+  "x-li-rsc-stream": "true",
+};
+
+/** ODI's `HTML_DOCUMENT`. */
+const HTML_PRESET: Record<string, string> = {
+  accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+  "accept-language": "en-US,en;q=0.9",
+  "cache-control": "no-cache",
+};
+
+export function presetFor(kind: RecipeKind): Record<string, string> {
+  switch (kind) {
+    case "graphql":
+      return { ...GRAPHQL_PRESET };
+    case "graphql-post":
+      // ODI's media_upload.py: the GraphQL preset with a JSON body.
+      return { ...GRAPHQL_PRESET, "Content-Type": "application/json" };
+    case "message":
+      return { ...MESSAGE_PRESET };
+    case "rest":
+      return { ...REST_PRESET };
+    case "rsc":
+      return { ...RSC_PRESET };
+    case "html":
+      return { ...HTML_PRESET };
+    default:
+      return {}; // ODI's `fetch_me_profile` sends no headers of its own; an upload takes LinkedIn's.
+  }
 }
 
 /** The headers for one call: the kind's preset plus the CSRF token (JSESSIONID, unquoted). */
 export function headersFor(kind: RecipeKind, csrf: string): Record<string, string> {
-  return { ...presetFor(kind), "csrf-token": csrf };
+  return withCsrf(presetFor(kind), csrf);
+}
+
+/** `headers` plus the CSRF token; a `csrf-token` given in any case is replaced, never kept. */
+export function withCsrf(headers: Record<string, string>, csrf: string): Record<string, string> {
+  const kept = Object.entries(headers).filter(([name]) => name.toLowerCase() !== "csrf-token");
+  return { ...Object.fromEntries(kept), "csrf-token": csrf };
+}
+
+/** A recipe of `kind` with its preset; `extra` headers are added to it. */
+export function recipe(
+  kind: RecipeKind,
+  method: string,
+  url: string,
+  body?: unknown,
+  extra: Record<string, string> = {},
+): Recipe {
+  const made: Recipe = { url, method, headers: { ...presetFor(kind), ...extra }, kind };
+  if (body !== undefined) made.body = typeof body === "string" ? body : JSON.stringify(body);
+  return made;
 }
 
 /** Python's `urllib.parse.quote(text, safe="")`: only letters, digits and `_.-~` stay. */
@@ -69,19 +139,13 @@ export function quote(text: string): string {
   );
 }
 
-function graphql(url: string, referer = MESSAGING_REFERER): Recipe {
-  return { url, method: "GET", headers: presetFor("graphql"), kind: "graphql", referer };
+export function graphql(url: string): Recipe {
+  return recipe("graphql", "GET", url);
 }
 
 /** `GET /voyager/api/me`: the signed-in member, and so the mailbox urn. */
 export function me(): Recipe {
-  return {
-    url: `${API}/me`,
-    method: "GET",
-    headers: presetFor("me"),
-    kind: "me",
-    referer: MESSAGING_REFERER,
-  };
+  return recipe("me", "GET", `${API}/me`);
 }
 
 const CONVERSATION_QUERY =
@@ -161,14 +225,12 @@ export function sendMessage(
     // group threads (see send-target.ts); a 1:1 reply uses hostRecipientUrns.
     message["conversationUrn"] = args.conversationUrn;
   }
-  return {
-    url: `${API}/voyagerMessagingDashMessengerMessages?action=createMessage`,
-    method: "POST",
-    headers: presetFor("message"),
-    body: JSON.stringify(payload),
-    kind: "message",
-    referer: MESSAGING_REFERER,
-  };
+  return recipe(
+    "message",
+    "POST",
+    `${API}/voyagerMessagingDashMessengerMessages?action=createMessage`,
+    payload,
+  );
 }
 
 /** Search filters, as ODI's `search_people` writes them: raw `(key:...,value:List(...))` pieces. */
@@ -207,13 +269,17 @@ export function searchPeople(
     `(start:${start},count:10,query:(keywords:${quote(keywords)},flagshipSearchIntent:SEARCH_SRP,` +
     `queryParameters:List(${pieces.join(",")})))`;
   const url = `${API}/graphql?includeWebMetadata=true&variables=${variables}&queryId=voyagerSearchDashClusters.${queryId}`;
-  return graphql(url, `${ORIGIN}/search/results/people/`);
+  return graphql(url);
 }
 
-/** The main profile card by vanity name (ODI's `contactinfo.py`); never the paged sections. */
+/**
+ * One profile by vanity name: ODI's `contactinfo.py` (`profile-contact-info-
+ * finder`), which answers the main card and the contact info (email, phones,
+ * websites) the member shares with the reader; never the paged sections.
+ */
 export function profile(vanity: string, queryId: string): Recipe {
   const url =
     `${API}/graphql?includeWebMetadata=true&variables=(memberIdentity:${quote(vanity)})` +
     `&queryId=voyagerIdentityDashProfiles.${queryId}`;
-  return graphql(url, `${ORIGIN}/in/${quote(vanity)}/`);
+  return graphql(url);
 }

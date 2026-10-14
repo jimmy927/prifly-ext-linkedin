@@ -1,32 +1,62 @@
 /**
  * How fast the extension may go on the reader's real account: the Helper's
  * lane spaces every LinkedIn call (`setupPacing`), and day counters in
- * `state/ledger.json` cap the costly kinds (`allow`). The numbers are below
- * ODI's bot limits on purpose; the sources are in the plan's 3c.
+ * `state/ledger.json` cap the costly kinds (`allow`). The numbers are ODI's
+ * (`VOYAGER_COOLDOWN_SLEEP` 25 s) or below its bot limits on purpose.
  */
 
 import type { HelperApi } from "./helper";
-import type { Ledger, StateStore } from "./state";
+import { type Ledger, type LimitedKind, NO_COUNTS, type StateStore } from "./state";
 
+export type { LimitedKind };
+
+/** The lane every call to www.linkedin.com waits in. */
 export const SITE = "linkedin";
+
+/** The lane for LinkedIn's static script bundles (static.licdn.com): no cookies, no account. */
+export const BUNDLE_SITE = "licdn";
 
 /** One call in flight, 25 s apart ±20%, at most 60 an hour (ODI's `VOYAGER_COOLDOWN_SLEEP` 25 s). */
 export const PACING = { gapMs: 25_000, jitter: 0.2, maxPerHour: 60 } as const;
 
+/** Script bundles are public files on a CDN: a second apart is plenty. */
+export const BUNDLE_PACING = { gapMs: 1_000, jitter: 0.2, maxPerHour: 120 } as const;
+
 export function setupPacing(helper: HelperApi): void {
   helper.pace(SITE, { ...PACING });
+  helper.pace(BUNDLE_SITE, { ...BUNDLE_PACING });
 }
-
-/** The costly kinds that have a day counter. */
-export type LimitedKind = "profile" | "search" | "send";
 
 /** The settings the caps read (`profileViewsPerDay`, `searchesPerDay`). */
 export type LimitSettings = { profileViewsPerDay?: number; searchesPerDay?: number };
 
-const DEFAULT_CAPS: Record<LimitedKind, number> = { profile: 10, search: 20, send: 30 };
+const DEFAULT_CAPS: Record<LimitedKind, number> = {
+  profile: 10,
+  search: 20,
+  send: 30,
+  invite: 15,
+  post: 5,
+  write: 20,
+};
+
+/** What each kind is called in a refusal. */
+const NAMES: Record<LimitedKind, string> = {
+  profile: "profile",
+  search: "search",
+  send: "message",
+  invite: "invitation",
+  post: "post",
+  write: "linkedin_api write",
+};
 
 /** Least time between two calls of a kind, where it has one. */
-const MIN_GAP_MS: Partial<Record<LimitedKind, number>> = { search: 60_000, send: 60_000 };
+const MIN_GAP_MS: Partial<Record<LimitedKind, number>> = {
+  search: 60_000,
+  send: 60_000,
+  invite: 60_000,
+  post: 60_000,
+  write: 60_000,
+};
 
 export type Allowed =
   | { ok: true }
@@ -51,8 +81,10 @@ export function dayOf(now: number): string {
 
 function ledgerFor(store: StateStore, now: number): Ledger {
   const ledger = store.read("ledger");
-  if (ledger.day === dayOf(now)) return ledger;
-  return { day: dayOf(now), counts: { profile: 0, search: 0, send: 0 }, lastAt: ledger.lastAt };
+  const lastAt = { ...ledger.lastAt };
+  if (ledger.day !== dayOf(now)) return { day: dayOf(now), counts: { ...NO_COUNTS }, lastAt };
+  // A ledger written by an older version lacks the kinds added since.
+  return { day: ledger.day, counts: { ...NO_COUNTS, ...ledger.counts }, lastAt };
 }
 
 /**
@@ -70,7 +102,7 @@ export function allow(
   const refused = refusal(kind, settings, ledger, now);
   if (refused !== null) return refused;
   ledger.counts[kind] += 1;
-  if (kind !== "profile") ledger.lastAt[kind] = now;
+  if (MIN_GAP_MS[kind] !== undefined) ledger.lastAt[kind] = now;
   store.write("ledger", ledger);
   return { ok: true };
 }
@@ -96,18 +128,17 @@ function refusal(
     return {
       ok: false,
       reason: "cap",
-      message: `The daily limit of ${cap} ${kind} calls is used up; it resets at midnight.`,
+      message: `The daily limit of ${cap} ${NAMES[kind]} calls is used up; it resets at midnight.`,
     };
   }
   const gap = MIN_GAP_MS[kind] ?? 0;
-  const last = kind === "profile" ? 0 : ledger.lastAt[kind];
-  const wait = last + gap - now;
+  const wait = (ledger.lastAt[kind] ?? 0) + gap - now;
   if (gap > 0 && wait > 0) {
     const seconds = Math.ceil(wait / 1000);
     return {
       ok: false,
       reason: "gap",
-      message: `Wait ${seconds} s before the next ${kind} call.`,
+      message: `Wait ${seconds} s before the next ${NAMES[kind]} call.`,
       retryAfterMs: wait,
     };
   }
@@ -122,10 +153,4 @@ export function remaining(
   now: number = Date.now(),
 ): number {
   return Math.max(0, capOf(kind, settings) - ledgerFor(store, now).counts[kind]);
-}
-
-/** Whether `now`'s local hour is within the reader's active hours: `from` inclusive, `to` exclusive. */
-export function inActiveHours(now: Date, from = 8, to = 22): boolean {
-  const hour = now.getHours();
-  return from <= to ? hour >= from && hour < to : hour >= from || hour < to;
 }

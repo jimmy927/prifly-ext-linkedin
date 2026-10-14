@@ -3,8 +3,6 @@ import {
   parseConversations,
   parseMe,
   parseMessages,
-  parsePageProfile,
-  parsePageSearch,
   parsePeople,
   parseProfile,
   parseSent,
@@ -229,50 +227,36 @@ test("profile: the main card from GraphQL", () => {
     about: "I build backend systems and mentor engineers. This text is invented.",
     experience: ["Staff engineer, Kestrel Labs"],
     education: ["Chalmers University of Technology, MSc"],
-    source: "graphql",
+    contact: { email: "", phones: [], websites: [] },
   });
 });
 
-test("the page fallback's results become the same plain types", () => {
-  expect(
-    parsePageProfile({
-      href: "https://www.linkedin.com/in/elin-sjoberg-demo/",
-      name: "Elin Sjöberg",
-      headline: "Staff engineer",
-      location: "Gothenburg",
-      about: "Hi",
-      experience: ["A · B", 3],
-      education: [],
-    }),
-  ).toEqual({
-    vanity: "elin-sjoberg-demo",
-    urn: "",
-    name: "Elin Sjöberg",
-    headline: "Staff engineer",
-    location: "Gothenburg",
-    about: "Hi",
-    experience: ["A · B"],
-    education: [],
-    source: "page",
+test("profile: contact info from the profile that carries it, as ODI's contactinfo.py reads it", () => {
+  const P = "com.linkedin.voyager.dash.identity.profile.Profile";
+  const body = {
+    included: [
+      { $type: P, publicIdentifier: "me-myself", firstName: "Me", lastName: "Myself" },
+      {
+        $type: P,
+        entityUrn: "urn:li:fsd_profile:ACoAAFakeTarget",
+        publicIdentifier: "noor-haddad-demo",
+        firstName: "Noor",
+        lastName: "Haddad",
+        emailAddress: { emailAddress: "noor@example.com" },
+        phoneNumbers: [{ phoneNumber: { number: "+46 70 000 00 00" } }, { phoneNumber: {} }],
+        websites: [{ url: "https://example.com/noor" }],
+      },
+    ],
+  };
+  const card = parseProfile(body);
+  expect(card?.name).toBe("Noor Haddad");
+  expect(card?.contact).toEqual({
+    email: "noor@example.com",
+    phones: ["+46 70 000 00 00"],
+    websites: ["https://example.com/noor"],
   });
-  expect(parsePageProfile({ href: "x", name: "" })).toBeNull();
-  expect(
-    parsePageSearch({
-      results: [
-        { name: "A B", headline: "h", location: "l", url: "https://www.linkedin.com/in/a-b/" },
-        { name: "no url" },
-      ],
-    }),
-  ).toEqual([
-    {
-      name: "A B",
-      headline: "h",
-      location: "l",
-      vanity: "a-b",
-      urn: "",
-      url: "https://www.linkedin.com/in/a-b/",
-    },
-  ]);
+  // The asked-for vanity wins over the one with contact fields.
+  expect(parseProfile(body, "me-myself")?.name).toBe("Me Myself");
 });
 
 test("a send reply names the new message", () => {

@@ -4,17 +4,10 @@ import type { Conversation, Message } from "./extract";
 
 export const DAY_MS = 86_400_000;
 
-/** A conversation's column on the board. */
+/** Whose turn a conversation is: unread, the reader's, the other side's, or quiet for 14 days. */
 export type ColumnId = "unread" | "your" | "their" | "older";
 
-export const COLUMNS: { id: ColumnId; name: string }[] = [
-  { id: "unread", name: "Unread" },
-  { id: "your", name: "Your turn" },
-  { id: "their", name: "Their turn" },
-  { id: "older", name: "Older" },
-];
-
-/** An unread conversation is in Unread however old it is; then 14 quiet days make it Older. */
+/** An unread conversation is unread however old it is; then 14 quiet days make it older. */
 export function columnOf(conversation: Conversation, now: number): ColumnId {
   if (conversation.unread > 0) return "unread";
   if (now - conversation.lastAt > 14 * DAY_MS) return "older";
@@ -37,32 +30,6 @@ export function stamp(at: number): string {
   const date = new Date(at);
   const pad = (n: number): string => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-export function firstName(name: string): string {
-  return name.trim().split(/\s+/)[0] ?? name;
-}
-
-/** The company at the end of a headline: "Designer at Fjord Works", "Engineer | Kestrel Labs". */
-export function companyOf(headline: string): string {
-  const match = /(?:\s+at\s+|\s*@\s*|\s*\|\s*|\s+[-–]\s+)([^|@]+)$/i.exec(headline.trim());
-  return match?.[1]?.trim() ?? "";
-}
-
-/** "Name · company", or the name alone when the headline names no company. */
-export function titleOf(name: string, headline: string): string {
-  const company = companyOf(headline);
-  return company === "" ? name : `${name} · ${company}`;
-}
-
-/** A session name part: `Sofia Lindqvist` is `sofia-lindqvist`. */
-export function slug(name: string): string {
-  return name
-    .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
 }
 
 export function clip(text: string, length: number): string {

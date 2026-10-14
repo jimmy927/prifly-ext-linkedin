@@ -3,7 +3,7 @@
   "private": true,
   "license": "FSL-1.1-ALv2",
   "type": "module",
-  "description": "A prifly extension: your LinkedIn messages, people and profiles, through the prifly Helper in your own browser.",
+  "description": "A prifly extension: your LinkedIn as tools for any session — messages, people, network, notifications, feed and posts — through LinkedIn's internal API in your own signed-in browser.",
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc --noEmit",
@@ -11,7 +11,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.14",
-    "@prifly/extension-api": "git+ssh://git@github.com/jimmy927/prifly-extension-api.git#v0.5.0",
+    "@prifly/extension-api": "git+ssh://git@github.com/jimmy927/prifly-extension-api.git#v0.6.0",
     "@types/bun": "^1.1.14",
     "typescript": "^7.0.2"
   }

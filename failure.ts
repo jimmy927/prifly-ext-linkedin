@@ -10,8 +10,7 @@ export type FailureReason =
   | "error"
   | "capped"
   | "too-soon"
-  | "duplicate"
-  | "unavailable";
+  | "duplicate";
 
 export type Failure = {
   ok: false;
@@ -28,6 +27,10 @@ export const UNKNOWN_SENT = "Unknown whether it was sent; check the thread befor
 
 export const UNKNOWN_READ = "LinkedIn's answer did not arrive; try again.";
 
+/** What every call answers once LinkedIn has signed the browser out: nothing more goes until the reader signs in. */
+export const SIGNED_OUT =
+  "LinkedIn has signed this browser out (it answered 401, 403 or 999, or sent a sign-in page), so every LinkedIn call is stopped. Ask the reader to sign in to LinkedIn in their browser, then call linkedin_me to check.";
+
 export function fail(
   reason: FailureReason,
   message: string,
@@ -38,11 +41,7 @@ export function fail(
 
 export function blockedFailure(blocked: Blocked, now: number): Failure {
   if (blocked.reason === "dead") {
-    return fail(
-      "dead",
-      "LinkedIn has signed the session out. Sign in to LinkedIn in your browser.",
-      { status: blocked.status },
-    );
+    return fail("dead", SIGNED_OUT, { status: blocked.status });
   }
   const hours = Math.ceil((blocked.until - now) / 3_600_000);
   return fail(
@@ -52,13 +51,5 @@ export function blockedFailure(blocked: Blocked, now: number): Failure {
       status: 429,
       retryAfterMs: Math.max(0, blocked.until - now),
     },
-  );
-}
-
-export function unavailable(what: string, because?: string): Failure {
-  const detail = because === undefined ? "" : ` (${because})`;
-  return fail(
-    "unavailable",
-    `Reading ${what} is unavailable until LinkedIn's query ids are captured: open LinkedIn in the browser with the Helper's user scripts turned on and try again${detail}.`,
   );
 }

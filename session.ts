@@ -5,8 +5,9 @@
  *
  * Dead is deliberately strict: the first sign-out answer stops everything
  * (ODI waited for five in a row, but it acts for a bot, not for a human).
- * A dead session stays dead across restarts until `clearDead` — the caller
- * does that after a `/me` check succeeds.
+ * A dead session stays dead across restarts until `clearDead` — the client
+ * does that after a `/me` check succeeds (`linkedin_me`, or the status line's
+ * check every 15 minutes).
  */
 
 import type { HelperFetchResult } from "./helper";
@@ -56,7 +57,7 @@ export function classify(result: HelperFetchResult): Verdict {
   if (DEAD_STATUSES.has(result.status) || isDeadUrl(result.url)) return "dead";
   if (result.status === 429) return "rate-limited";
   if (result.status >= 200 && result.status < 300)
-    return bodySaysForbidden(result.body) ? "dead" : "ok";
+    return bodySaysForbidden(result.body ?? "") ? "dead" : "ok";
   return "error";
 }
 

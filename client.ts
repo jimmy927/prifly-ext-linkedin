@@ -1,9 +1,12 @@
 /**
- * `LinkedIn`: what the tools and the board call. It owns no UI. Every
- * request goes through `call`, which refuses when the session is dead or
- * paused, sends through the Helper's `linkedin` lane, classifies the answer
- * and writes down what it means; the methods on top return plain types from
- * `extract.ts` or a typed `Failure`, and never throw for a LinkedIn answer.
+ * `LinkedIn`: what the tools call. It owns no UI. Every request goes through
+ * `call`, which refuses when the session is dead or paused, sends through
+ * the Helper's `linkedin` lane with the CSRF token and ODI's Origin/Referer,
+ * classifies the answer and writes down what it means; the methods on top
+ * return plain types from `extract.ts` or a typed `Failure`, and never throw
+ * for a LinkedIn answer. Only `helper.fetch` is used: no tab is ever opened.
+ *
+ * The network, feed and posting calls are in `network.ts` and `posts.ts`.
  */
 
 import {
@@ -14,8 +17,6 @@ import {
   parseConversations,
   parseMe,
   parseMessages,
-  parsePageProfile,
-  parsePageSearch,
   parsePeople,
   parseProfile,
   parseSent,
@@ -28,32 +29,24 @@ import {
   type Result,
   UNKNOWN_READ,
   UNKNOWN_SENT,
-  unavailable,
 } from "./failure";
 import { recentSend, recordSend, sendHash } from "./guard";
-import { type HelperApi, type HelperRequest, type HelperResponse, isResponse } from "./helper";
+import {
+  bodyText,
+  type HelperApi,
+  type HelperFetchResult,
+  type HelperRequest,
+  type HelperResponse,
+  isResponse,
+} from "./helper";
 import { conversationUrn, recipientOf, vanityFrom } from "./ids";
-import { allow, type LimitedKind, type LimitSettings, SITE, wouldAllow } from "./pace";
-import {
-  availability,
-  type IdKind,
-  loadIds,
-  markStale,
-  PROFILE_PAGE_CODE,
-  SEARCH_PAGE_CODE,
-} from "./query-ids";
+import { jsonOf } from "./json";
+import { allow, BUNDLE_SITE, type LimitedKind, type LimitSettings, SITE, wouldAllow } from "./pace";
+import { type IdKind, idOf, mayRefresh, refreshIds } from "./query-ids";
 import { targetFor } from "./send-target";
-import {
-  type Blocked,
-  classify,
-  clearDead,
-  isBlocked,
-  isDeadUrl,
-  isPaused,
-  markDead,
-  record,
-} from "./session";
+import { type Blocked, classify, clearDead, isBlocked, isPaused, record } from "./session";
 import type { StateStore } from "./state";
+import * as voyager from "./voyager";
 
 export {
   type Failure,
@@ -63,8 +56,6 @@ export {
   UNKNOWN_READ,
   UNKNOWN_SENT,
 } from "./failure";
-
-import * as voyager from "./voyager";
 
 export type LinkedInOptions = {
   helper: HelperApi;
@@ -86,24 +77,22 @@ export type SendArgs = {
 
 const PAGE_SIZE = 10;
 
-function jsonOf(response: HelperResponse): unknown {
-  try {
-    return JSON.parse(response.body);
-  } catch {
-    return null;
-  }
+/** The JSON of an answer's body, or null. */
+export function jsonBody(response: HelperResponse): unknown {
+  return jsonOf(bodyText(response));
 }
 
 export class LinkedIn {
+  readonly store: StateStore;
+  readonly now: () => number;
+  readonly newId: () => string;
   private readonly helper: HelperApi;
-  private readonly store: StateStore;
   private readonly settings: () => LimitSettings;
-  private readonly now: () => number;
-  private readonly newId: () => string;
   private readonly log: (event: string, fields?: Record<string, unknown>) => void;
   /** JSESSIONID without its quotes: kept in memory only, dropped on a sign-out answer. */
   private csrf: string | null = null;
   private priming: Promise<Result<string>> | null = null;
+  private refreshing: Promise<unknown> | null = null;
   private meValue: Me | null = null;
 
   constructor(options: LinkedInOptions) {
@@ -133,39 +122,34 @@ export class LinkedIn {
     }
     const csrf = await this.csrfToken();
     if (!csrf.ok) return csrf;
-    const retry = recipe.method === "GET" ? "safe" : "never";
-    const sent = await this.fetchVia(
-      {
-        url: recipe.url,
-        method: recipe.method,
-        headers: voyager.headersFor(recipe.kind, csrf.value),
-        ...(recipe.body === undefined ? {} : { body: recipe.body }),
-      },
-      recipe.referer,
-      retry,
-    );
+    const request: HelperRequest = {
+      url: recipe.url,
+      method: recipe.method,
+      headers: voyager.withCsrf(recipe.headers, csrf.value),
+    };
+    if (recipe.body !== undefined) request.body = recipe.body;
+    if (recipe.bodyBase64 !== undefined) request.bodyBase64 = recipe.bodyBase64;
+    const read = recipe.method === "GET" || recipe.method === "HEAD";
+    const sent = await this.fetchVia(request, read ? "safe" : "never");
     if (!sent.ok) return sent;
-    return this.judge(sent.value, recipe.method);
+    return this.judge(sent.value, read);
   }
 
+  /** Every LinkedIn call: the `linkedin` lane, ODI's Origin and Referer, the JSESSIONID cookie back. */
   private async fetchVia(
     request: HelperRequest,
-    referer: string,
     retry: "safe" | "never",
-  ): Promise<Result<HelperResponse | { state: "unknown" }>> {
+  ): Promise<Result<HelperFetchResult>> {
     try {
-      const result = await this.helper.fetch(request, {
-        site: SITE,
-        origin: voyager.ORIGIN,
-        referer,
-        cookies: ["JSESSIONID"],
-        retry,
-      });
+      const result = await this.helper.fetch(
+        { ...request, origin: voyager.ORIGIN, referer: voyager.REFERER },
+        { site: SITE, cookies: ["JSESSIONID"], retry },
+      );
       if (isResponse(result)) this.takeCookie(result);
       return { ok: true, value: result };
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : String(caught);
-      // A send that threw may still have gone out: it is not known to have failed.
+      // A write that threw may still have gone out: it is not known to have failed.
       if (retry === "never") return fail("unknown", `${UNKNOWN_SENT} (${message})`);
       return fail("error", `The Helper could not make the call: ${message}`);
     }
@@ -173,14 +157,11 @@ export class LinkedIn {
 
   private takeCookie(response: HelperResponse): void {
     const cookie = response.cookies?.["JSESSIONID"];
-    if (typeof cookie === "string" && cookie !== "") this.csrf = cookie.replace(/^"|"$/g, "");
+    if (typeof cookie === "string" && cookie !== "") this.csrf = csrfFromCookie(cookie);
   }
 
   /** The verdict on an answer, written down, as a result. */
-  private judge(
-    result: HelperResponse | { state: "unknown" },
-    method: "GET" | "POST",
-  ): Result<HelperResponse> {
+  private judge(result: HelperFetchResult, read: boolean): Result<HelperResponse> {
     const verdict = classify(result);
     record(this.store, verdict, result, this.now());
     if (verdict === "ok" && isResponse(result)) return { ok: true, value: result };
@@ -193,9 +174,14 @@ export class LinkedIn {
       if (blocked !== null) return blockedFailure(blocked, this.now());
     }
     if (verdict === "unknown" || !isResponse(result)) {
-      return fail("unknown", method === "GET" ? UNKNOWN_READ : UNKNOWN_SENT);
+      return fail("unknown", read ? UNKNOWN_READ : UNKNOWN_SENT);
     }
-    return fail("error", `LinkedIn answered ${result.status}.`, { status: result.status });
+    const detail = bodyText(result).slice(0, 300);
+    return fail(
+      "error",
+      `LinkedIn answered ${result.status}.${detail === "" ? "" : ` ${detail}`}`,
+      { status: result.status },
+    );
   }
 
   /** The CSRF token: read from the first answer's JSESSIONID cookie, from a harmless request. */
@@ -210,12 +196,11 @@ export class LinkedIn {
   private async prime(): Promise<Result<string>> {
     const sent = await this.fetchVia(
       { url: `${voyager.ORIGIN}/robots.txt`, method: "GET" },
-      `${voyager.ORIGIN}/messaging/`,
       "safe",
     );
     if (!sent.ok) return sent;
     // The priming answer is judged like any other: a sign-out answer here stops the call.
-    const judged = this.judge(sent.value, "GET");
+    const judged = this.judge(sent.value, true);
     if (!judged.ok) return judged;
     if (this.csrf !== null) return { ok: true, value: this.csrf };
     return fail(
@@ -224,13 +209,14 @@ export class LinkedIn {
     );
   }
 
-  private parsed<T>(
+  /** An answer's JSON through `parse`, or a failure naming what was missing. */
+  parsed<T>(
     response: Result<HelperResponse>,
     parse: (body: unknown) => T | null,
     what: string,
   ): Result<T> {
     if (!response.ok) return response;
-    const value = parse(jsonOf(response.value));
+    const value = parse(jsonBody(response.value));
     return value === null
       ? fail("error", `LinkedIn's reply held no ${what}.`)
       : { ok: true, value };
@@ -262,13 +248,115 @@ export class LinkedIn {
     this.store.update("cache", (cache) => ({ ...cache, me }));
   }
 
-  private async ensureMe(): Promise<Result<Me>> {
+  /** The signed-in member: kept, else asked for. */
+  async ensureMe(): Promise<Result<Me>> {
     const known = this.meValue ?? this.store.read("cache").me;
     if (known !== undefined && known !== null) {
       this.meValue = known;
       return { ok: true, value: known };
     }
     return this.me();
+  }
+
+  /** Counts a call against its daily cap and gap, or says why not. */
+  gate(kind: LimitedKind): Failure | null {
+    const allowed = allow(kind, this.settings(), this.store, this.now());
+    if (allowed.ok) return null;
+    return fail(
+      allowed.reason === "cap" ? "capped" : "too-soon",
+      allowed.message,
+      allowed.retryAfterMs === undefined ? {} : { retryAfterMs: allowed.retryAfterMs },
+    );
+  }
+
+  /** Why a call of `kind` may not go now — Helper, session, cap or gap — without counting it. */
+  refusal(kind?: LimitedKind): Failure | null {
+    const blocked = this.blocked();
+    if (blocked !== null) return blockedFailure(blocked, this.now());
+    if (this.helper.status().state !== "connected") {
+      return fail("offline", "The prifly Helper is not connected to a browser.");
+    }
+    if (kind === undefined) return null;
+    const allowed = wouldAllow(kind, this.settings(), this.store, this.now());
+    if (allowed.ok) return null;
+    return fail(
+      allowed.reason === "cap" ? "capped" : "too-soon",
+      allowed.message,
+      allowed.retryAfterMs === undefined ? {} : { retryAfterMs: allowed.retryAfterMs },
+    );
+  }
+
+  /**
+   * A call that needs a rotating query id. LinkedIn answers 400 to an id it
+   * no longer knows: then the ids are read again from its bundles (at most
+   * every `REFRESH_GAP_MS`) and, when that gives a different id, the call is
+   * made once more. A write is never repeated: it says the ids were renewed.
+   */
+  async withIds(
+    kind: IdKind,
+    build: (id: string) => voyager.Recipe,
+  ): Promise<Result<HelperResponse>> {
+    const id = idOf(this.store, kind);
+    const first = await this.call(build(id));
+    if (first.ok || first.status !== 400) return first;
+    if (!mayRefresh(this.store, this.now())) return first;
+    await this.refreshIds();
+    const fresh = idOf(this.store, kind);
+    if (fresh === id) return first;
+    const again = build(fresh);
+    if (again.method !== "GET") {
+      return fail(
+        "error",
+        "LinkedIn did not know the query id; it has been renewed from LinkedIn's scripts. Nothing was posted: ask the reader before trying again.",
+        { status: 400 },
+      );
+    }
+    return this.call(again);
+  }
+
+  /** Reads LinkedIn's script bundles for the current query ids; one refresh at a time. */
+  refreshIds(): Promise<unknown> {
+    this.refreshing ??= refreshIds(
+      {
+        page: (url) => this.page(url),
+        bundle: (url) => this.bundle(url),
+      },
+      this.store,
+      this.now(),
+    )
+      .then((done) => {
+        this.log("query_ids_refreshed", {
+          found: Object.keys(done.found).join(","),
+          error: done.error,
+        });
+        return done;
+      })
+      .finally(() => {
+        this.refreshing = null;
+      });
+    return this.refreshing;
+  }
+
+  private async page(
+    url: string,
+  ): Promise<{ ok: true; html: string } | { ok: false; message: string }> {
+    const read = await this.call(voyager.recipe("html", "GET", url));
+    return read.ok
+      ? { ok: true, html: bodyText(read.value) }
+      : { ok: false, message: read.message };
+  }
+
+  /** A public script on static.licdn.com: its own lane, no cookies, nothing of the account. */
+  private async bundle(url: string): Promise<string | null> {
+    try {
+      const result = await this.helper.fetch(
+        { url, method: "GET", credentials: "omit" },
+        { site: BUNDLE_SITE, retry: "safe" },
+      );
+      return isResponse(result) && result.status === 200 ? bodyText(result) : null;
+    } catch {
+      return null;
+    }
   }
 
   /** One page of the primary inbox, newest first; the first page is also kept in `cache.json`. */
@@ -323,9 +411,9 @@ export class LinkedIn {
   }
 
   /**
-   * Sends a plain message. `pending` is written before the request, with
-   * `retry: "never"`; an answer that is not known ends as `unknown` and is
-   * never retried here.
+   * Sends a plain message (ODI's `createMessage`). `pending` is written
+   * before the request, with `retry: "never"`; an answer that is not known
+   * ends as `unknown` and is never retried here.
    */
   async send(args: SendArgs): Promise<Result<{ messageUrn: string }>> {
     const refused = this.sendRefusal(args);
@@ -334,22 +422,22 @@ export class LinkedIn {
     if (!me.ok) return me;
     const found = await this.sendTarget(args, me.value);
     if (!found.ok) return found;
-    const target = found.value;
     const gate = this.gate("send");
     if (gate !== null) return gate;
     const hash = sendHash(args.text, recipientOf(args));
     const recipe = voyager.sendMessage(
-      { text: args.text, mailboxUrn: me.value.mailboxUrn, ...target },
+      { text: args.text, mailboxUrn: me.value.mailboxUrn, ...found.value },
       this.newId,
     );
-    this.record(hash, "pending");
+    recordSend(this.store, hash, "pending", this.now());
     const response = await this.call(recipe);
     if (response.ok) {
-      const messageUrn = parseSent(jsonOf(response.value));
-      this.record(hash, "sent", messageUrn);
+      const messageUrn = parseSent(jsonBody(response.value));
+      recordSend(this.store, hash, "sent", this.now(), messageUrn);
       return { ok: true, value: { messageUrn } };
     }
-    this.record(hash, response.reason === "unknown" ? "unknown" : "failed", response.message);
+    const state = response.reason === "unknown" ? "unknown" : "failed";
+    recordSend(this.store, hash, state, this.now(), response.message);
     return response;
   }
 
@@ -367,139 +455,35 @@ export class LinkedIn {
     if (looked.kind === "missing") {
       return fail(
         "error",
-        "That thread is not in the inbox; open it from the conversation list first.",
+        "That thread is not in the inbox; take its id from linkedin_my_conversations.",
       );
     }
     return { ok: true, value: looked.target };
   }
 
-  private record(
-    hash: string,
-    state: "pending" | "sent" | "failed" | "unknown",
-    detail?: string,
-  ): void {
-    recordSend(this.store, hash, state, this.now(), detail);
-  }
-
-  /** Counts a call against its daily cap and gap, or says why not. */
-  private gate(kind: LimitedKind): Failure | null {
-    const allowed = allow(kind, this.settings(), this.store, this.now());
-    if (allowed.ok) return null;
-    return fail(
-      allowed.reason === "cap" ? "capped" : "too-soon",
-      allowed.message,
-      allowed.retryAfterMs === undefined ? {} : { retryAfterMs: allowed.retryAfterMs },
-    );
-  }
-
-  /** People matching `keywords`, ten a page (`page` from 0). GraphQL, else the rendered results page. */
+  /** People matching `keywords`, ten a page (`page` from 0). */
   async searchPeople(keywords: string, page = 0): Promise<Result<SearchPerson[]>> {
-    const blocked = this.blocked();
-    if (blocked !== null) return blockedFailure(blocked, this.now());
-    const early = this.beforeRead("search");
+    const early = this.refusal("search") ?? this.gate("search");
     if (early !== null) return early;
-    const mode = await this.modeOf("search");
-    const stopped = this.blocked();
-    if (stopped !== null) return blockedFailure(stopped, this.now());
-    if (mode === "unavailable") return unavailable("people search");
-    const gate = this.gate("search");
-    if (gate !== null) return gate;
-    if (mode === "graphql") {
-      const recipe = voyager.searchPeople(
-        keywords,
-        page * PAGE_SIZE,
-        loadIds(this.store).search.id,
-      );
-      const response = await this.call(recipe);
-      if (response.ok) return { ok: true, value: parsePeople(jsonOf(response.value)) };
-      if (!this.queryUnknown(response, "search")) return response;
-    }
-    const url = `${voyager.ORIGIN}/search/results/people/?keywords=${encodeURIComponent(keywords)}&page=${page + 1}`;
-    const read = await this.readPage(url, SEARCH_PAGE_CODE, "people search");
-    return read.ok ? { ok: true, value: parsePageSearch(read.value) } : read;
+    const response = await this.withIds("search", (id) =>
+      voyager.searchPeople(keywords, page * PAGE_SIZE, id),
+    );
+    return response.ok ? { ok: true, value: parsePeople(jsonBody(response.value)) } : response;
   }
 
-  /** The main card of a profile, by vanity name or profile url. GraphQL, else the rendered page. */
+  /** One profile, its card and contact info, by vanity name or profile url. */
   async profile(urlOrVanity: string): Promise<Result<ProfileCard>> {
     const vanity = vanityFrom(urlOrVanity);
-    const blocked = this.blocked();
-    if (blocked !== null) return blockedFailure(blocked, this.now());
-    const early = this.beforeRead("profile");
+    const early = this.refusal("profile") ?? this.gate("profile");
     if (early !== null) return early;
-    const mode = await this.modeOf("profile");
-    const stopped = this.blocked();
-    if (stopped !== null) return blockedFailure(stopped, this.now());
-    if (mode === "unavailable") return unavailable("profiles");
-    const gate = this.gate("profile");
-    if (gate !== null) return gate;
-    if (mode === "graphql") {
-      const response = await this.call(voyager.profile(vanity, loadIds(this.store).profile.id));
-      const card = response.ok ? parseProfile(jsonOf(response.value)) : null;
-      if (card !== null) return { ok: true, value: card };
-      if (!response.ok && !this.queryUnknown(response, "profile")) return response;
-    }
-    const url = `${voyager.ORIGIN}/in/${encodeURIComponent(vanity)}/`;
-    const read = await this.readPage(url, PROFILE_PAGE_CODE, "profiles");
-    if (!read.ok) return read;
-    const card = parsePageProfile(read.value);
-    return card === null
-      ? fail("error", "The profile page showed no profile.")
-      : { ok: true, value: card };
-  }
-
-  /** What must hold before a read may even look for query ids: a connected Helper and room under the cap, neither counted. */
-  private beforeRead(kind: IdKind): Failure | null {
-    if (this.helper.status().state !== "connected") {
-      return fail("offline", "The prifly Helper is not connected to a browser.");
-    }
-    const allowed = wouldAllow(kind, this.settings(), this.store, this.now());
-    if (allowed.ok) return null;
-    return fail(
-      allowed.reason === "cap" ? "capped" : "too-soon",
-      allowed.message,
-      allowed.retryAfterMs === undefined ? {} : { retryAfterMs: allowed.retryAfterMs },
-    );
-  }
-
-  /** How `kind` can be read; a capture page that is a sign-in page marks the session dead. */
-  private modeOf(kind: IdKind): ReturnType<typeof availability> {
-    return availability(this.helper, this.store, kind, this.now(), () => {
-      markDead(this.store, 0, this.now());
-      this.csrf = null;
-    });
-  }
-
-  /** A 400 or 404 means the query id is no longer known: mark it stale and fall back to the page. */
-  private queryUnknown(failure: Failure, kind: IdKind): boolean {
-    if (failure.status !== 400 && failure.status !== 404) return false;
-    markStale(this.store, kind);
-    return true;
-  }
-
-  /** Runs page code in the reader's browser on `url`; a page that is a sign-in page marks the session dead. */
-  private async readPage(url: string, code: string, what: string): Promise<Result<unknown>> {
-    if (this.helper.status().state !== "connected")
-      return fail("offline", "The prifly Helper is not connected to a browser.");
-    let value: unknown;
-    try {
-      ({ value } = await this.helper.run(url, code, {
-        site: SITE,
-        waitFor: { selector: "main" },
-      }));
-    } catch (caught) {
-      return unavailable(what, caught instanceof Error ? caught.message : String(caught));
-    }
-    const href =
-      typeof value === "object" && value !== null ? (value as { href?: unknown }).href : undefined;
-    if (typeof href === "string" && isDeadUrl(href)) {
-      markDead(this.store, 0, this.now());
-      this.csrf = null;
-      const blocked = this.blocked();
-      if (blocked !== null) return blockedFailure(blocked, this.now());
-    }
-    return { ok: true, value };
+    const response = await this.withIds("profile", (id) => voyager.profile(vanity, id));
+    return this.parsed(response, (body) => parseProfile(body, vanity), "profile");
   }
 }
 
+/** The CSRF token LinkedIn wants: the JSESSIONID cookie's value without its quotes. */
+export function csrfFromCookie(cookie: string): string {
+  return cookie.trim().replace(/^"|"$/g, "");
+}
+
 export { conversationUrn, threadIdOf, vanityFrom } from "./ids";
-export type { IdKind };

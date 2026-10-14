@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import * as feed from "../recipes-feed";
+import * as network from "../recipes-network";
 import * as voyager from "../voyager";
 
 // Every expected string below was produced by running ODI's Python recipes
@@ -97,7 +99,7 @@ test("headersFor: ODI's presets plus the csrf token", () => {
   expect(voyager.headersFor("me", "ajax:1")).toEqual({ "csrf-token": "ajax:1" });
 });
 
-test("no recipe carries Origin or Referer as a header", () => {
+test("no recipe carries Origin, Referer or a csrf token as a header: the client adds them", () => {
   const recipes = [
     voyager.me(),
     voyager.conversations(MAILBOX),
@@ -105,15 +107,98 @@ test("no recipe carries Origin or Referer as a header", () => {
     voyager.searchPeople("x", 0, "abc"),
     voyager.profile("x", "abc"),
     voyager.sendMessage({ conversationUrn: CONVERSATION, text: "hi", mailboxUrn: MAILBOX }),
+    network.connectionCount(),
+    network.connections(0),
+    network.invitationsReceived(),
+    network.sendInvite("ACoAAFake", "", 1),
+    feed.notifications(0, 10),
+    feed.feed(0, 10, "abc"),
+    feed.imageUploadSlot("a.png", 10),
+    feed.createPost({ text: "hi", visibility: "ANYONE" }, "abc"),
   ];
   for (const recipe of recipes) {
-    const names = Object.keys(voyager.headersFor(recipe.kind, "t")).map((name) =>
-      name.toLowerCase(),
-    );
+    const names = Object.keys(recipe.headers).map((name) => name.toLowerCase());
     expect(names).not.toContain("origin");
     expect(names).not.toContain("referer");
-    expect(recipe.referer.startsWith("https://www.linkedin.com/")).toBe(true);
+    expect(names).not.toContain("csrf-token");
+    expect(recipe.url.startsWith("https://www.linkedin.com/")).toBe(true);
   }
+  expect(voyager.REFERER).toBe("https://www.linkedin.com/");
+});
+
+test("ODI's network recipes: connection count, connections, invitations, invite", () => {
+  expect(network.connectionCount()).toMatchObject({
+    url: "https://www.linkedin.com/flagship-web/mynetwork/invite-connect/connections",
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/x-rsc",
+      "x-li-rsc-stream": "true",
+    },
+  });
+  const page = network.connections(20);
+  expect(page.url).toBe(
+    "https://www.linkedin.com/flagship-web/rsc-action/actions/pagination?sduiid=com.linkedin.sdui.pagers.mynetwork.connectionsList",
+  );
+  expect(page.headers).toEqual({ "Content-Type": "application/json", Accept: "text/x-rsc" });
+  expect(JSON.parse(page.body ?? "").paginationRequest.requestedArguments.payload.startIndex).toBe(
+    20,
+  );
+  expect(network.invitationsReceived().url).toBe(
+    "https://www.linkedin.com/flagship-web/mynetwork/invitation-manager/received",
+  );
+  const invite = network.sendInvite("ACoAAFake", "Hello", 1700000000000);
+  expect(invite.url).toBe(
+    "https://www.linkedin.com/voyager/api/voyagerRelationshipsDashMemberRelationships?action=verifyQuotaAndCreateV2",
+  );
+  expect(invite.headers).toEqual({
+    "Content-Type": "application/json",
+    "x-li-page-instance": "urn:li:page:d_flagship3_profile_view_base;1700000000000",
+  });
+  expect(JSON.parse(invite.body ?? "")).toEqual({
+    invitee: { inviteeUnion: { memberProfile: "urn:li:fsd_profile:ACoAAFake" } },
+    customMessage: "Hello",
+  });
+  // No note: no customMessage key at all, as the web client sends it.
+  expect(JSON.parse(network.sendInvite("ACoAAFake", "", 1).body ?? "")).not.toHaveProperty(
+    "customMessage",
+  );
+});
+
+test("feed and posting recipes: notifications, the main feed, the upload slot and post-create", () => {
+  expect(feed.notifications(0, 10).url).toBe(
+    "https://www.linkedin.com/voyager/api/voyagerIdentityDashNotificationCards?decorationId=com.linkedin.voyager.dash.deco.identity.notifications.CardsCollectionWithInjectionsNoPills-24&count=10&q=filterVanityName",
+  );
+  expect(feed.feed(0, 3, "55182db30ea9496ed9853e2ec11209cc").url).toBe(
+    "https://www.linkedin.com/voyager/api/graphql?includeWebMetadata=true&variables=(start:0,count:3,sortOrder:MEMBER_SETTING)&queryId=voyagerFeedDashMainFeed.55182db30ea9496ed9853e2ec11209cc",
+  );
+  expect(JSON.parse(feed.imageUploadSlot("cat.jpg", 1234).body ?? "")).toEqual({
+    mediaUploadType: "IMAGE_SHARING",
+    fileSize: 1234,
+    filename: "cat.jpg",
+  });
+  const post = feed.createPost(
+    { text: "Hello", visibility: "CONNECTIONS_ONLY", imageUrn: "urn:li:digitalmediaAsset:X" },
+    "12edc89bf35c59e5b05ae2eb5f51fd28",
+  );
+  expect(post.url).toBe(
+    "https://www.linkedin.com/voyager/api/graphql?action=execute&queryId=voyagerContentcreationDashShares.12edc89bf35c59e5b05ae2eb5f51fd28",
+  );
+  expect(JSON.parse(post.body ?? "")).toEqual({
+    variables: {
+      post: {
+        allowedCommentersScope: "ALL",
+        intendedShareLifeCycleState: "PUBLISHED",
+        paidEndorsement: false,
+        origin: "FEED",
+        visibilityDataUnion: { visibilityType: "CONNECTIONS_ONLY" },
+        commentary: { text: "Hello", attributesV2: [] },
+        media: { category: "IMAGE", mediaUrn: "urn:li:digitalmediaAsset:X" },
+      },
+    },
+    queryId: "voyagerContentcreationDashShares.12edc89bf35c59e5b05ae2eb5f51fd28",
+    includeWebMetadata: true,
+  });
 });
 
 test("sendMessage to a profile: ODI's body", () => {

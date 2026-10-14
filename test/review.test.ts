@@ -1,10 +1,17 @@
 import { expect, test } from "bun:test";
 import { vanityFrom } from "../client";
 import { UNKNOWN_READ } from "../failure";
-import { CAPTURE_RETRY_MS } from "../query-ids";
+import { BUNDLE_PAGE } from "../query-ids";
 import { targetFor } from "../send-target";
 import { RATE_LIMIT_PAUSE_MS } from "../session";
-import { DEAD_999, DEFAULT_ROUTES, fakeHelper, PRIME_URL, UNKNOWN } from "./fake-helper";
+import {
+  DEAD_999,
+  DEFAULT_ROUTES,
+  fakeHelper,
+  PRIME_URL,
+  type Route,
+  UNKNOWN,
+} from "./fake-helper";
 import { rig } from "./util";
 
 const THREAD = "2-FakeBlob0001AAAAAAAAAAAAAAAAAAAAAAAA";
@@ -56,34 +63,37 @@ test("profile() with a malformed vanity returns a result instead of throwing", a
   expect(typeof result.ok).toBe("boolean");
 });
 
-test("searchPeople and profile: an offline Helper is offline, with no capture tab opened", async () => {
-  const { client, fake } = rig();
+test("searchPeople and profile: an offline Helper is offline, with nothing fetched and not counted", async () => {
+  const { client, fake, store } = rig();
   fake.setStatus({ state: "offline" });
   expect(await client.searchPeople("engineer")).toMatchObject({ ok: false, reason: "offline" });
   expect(await client.profile("someone")).toMatchObject({ ok: false, reason: "offline" });
-  expect(fake.tabs).toHaveLength(0);
-  expect(fake.runs).toHaveLength(0);
+  expect(fake.fetches).toHaveLength(0);
+  expect(store.read("ledger").counts.search).toBe(0);
+  expect(store.read("ledger").counts.profile).toBe(0);
 });
 
-test("searchPeople and profile: a capped user opens no capture tab", async () => {
-  const { client, fake, time } = rig({
+test("searchPeople and profile: a capped reader fetches nothing", async () => {
+  const { client, fake } = rig({
     settings: () => ({ profileViewsPerDay: 1, searchesPerDay: 1 }),
   });
-  // Shipped ids are stale, so a capture would load pages if it were allowed.
   expect(await client.profile("one")).toMatchObject({ ok: true });
-  fake.tabs.length = 0;
-  fake.runs.length = 0;
-  // A capture is due again (the first one failed), on the same day, so only the cap can stop it.
-  time.advance(CAPTURE_RETRY_MS);
+  const before = fake.fetches.length;
   expect(await client.profile("two")).toMatchObject({ ok: false, reason: "capped" });
-  expect(fake.tabs).toHaveLength(0);
-  expect(fake.runs).toHaveLength(0);
+  expect(fake.fetches).toHaveLength(before);
 });
 
-test("a capture page that is a sign-in page marks the session dead", async () => {
-  const { client, fake } = rig();
-  fake.onRun(() => ({ href: "https://www.linkedin.com/uas/login?x=1", names: [] }));
-  expect(await client.searchPeople("engineer")).toMatchObject({ ok: false, reason: "dead" });
+test("the bundle page landing on a sign-in page marks the session dead", async () => {
+  const signIn: Route = {
+    when: (request) => request.url === BUNDLE_PAGE,
+    reply: { status: 200, url: "https://www.linkedin.com/uas/login?x=1", body: "<html></html>" },
+  };
+  const always400: Route = {
+    when: (request) => request.url.includes("voyagerSearch"),
+    reply: { status: 400 },
+  };
+  const { client } = rig({}, fakeHelper({ routes: [signIn, always400, ...DEFAULT_ROUTES] }));
+  await client.searchPeople("engineer");
   expect(client.blocked()).toMatchObject({ reason: "dead" });
 });
 

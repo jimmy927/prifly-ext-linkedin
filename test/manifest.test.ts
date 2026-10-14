@@ -5,10 +5,8 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { LOGIN_URL, MESSAGING_URL } from "../context";
-import { threadUrl } from "../format";
 import manifest from "../prifly-extension.json";
-import { PROFILE_CAPTURE_URL, SEARCH_CAPTURE_URL } from "../query-ids";
+import { BUNDLE_PAGE } from "../query-ids";
 import { ORIGIN } from "../voyager";
 
 // Copied verbatim from the prifly host's
@@ -58,12 +56,11 @@ const sites: string[] = manifest.helper.sites;
 const REACHED: Record<string, string> = {
   origin: ORIGIN,
   "voyager api": `${ORIGIN}/voyager/api/me`,
-  "login page": LOGIN_URL,
-  "messaging page": MESSAGING_URL,
-  "thread page": threadUrl("2-AbCd=="),
-  "profile page": "https://www.linkedin.com/in/someone/",
-  "search capture page": SEARCH_CAPTURE_URL,
-  "profile capture page": PROFILE_CAPTURE_URL,
+  "csrf priming": `${ORIGIN}/robots.txt`,
+  "flagship-web rsc": `${ORIGIN}/flagship-web/mynetwork/invite-connect/connections`,
+  "media upload": `${ORIGIN}/dms-uploads/sp/v2/D5606AQH/feedshare-uploadedImage/0?ca=vector_feedshare`,
+  "page whose scripts are read": BUNDLE_PAGE,
+  "script bundle": "https://static.licdn.com/aero-v1/sc/h/47d899hpmpdv2vglsvz8t8z92",
 };
 
 describe("manifest helper.sites", () => {
@@ -80,7 +77,7 @@ describe("manifest helper.sites", () => {
 
   test("the old bare host matches nothing", () => {
     expect(allowedUrl(["www.linkedin.com"], `${ORIGIN}/voyager/api/me`)).toBe(false);
-    expect(allowedUrl(["www.linkedin.com"], MESSAGING_URL)).toBe(false);
+    expect(allowedUrl(["www.linkedin.com"], BUNDLE_PAGE)).toBe(false);
   });
 
   test("does not allow another site", () => {

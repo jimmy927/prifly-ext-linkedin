@@ -1,0 +1,186 @@
+/**
+ * Notifications, the home feed ("what are the updates today") and posting,
+ * which the reader confirms on a card first.
+ */
+
+import { readFileSync, statSync } from "node:fs";
+import { basename, extname, isAbsolute } from "node:path";
+import type { ConfirmSpec, ExtensionTool } from "@prifly/extension-api";
+import type { Ctx } from "./context";
+import { ago, clip } from "./format";
+import {
+  createPost,
+  type FeedUpdate,
+  feed,
+  type Image,
+  type NewPost,
+  notifications,
+} from "./posts";
+import type { Visibility } from "./recipes-feed";
+import { CANCELLED, confirmed, type ToolArgs, text, tool, whole } from "./tool-kit";
+
+/** LinkedIn's own limit for a feed image is larger; this keeps one upload reasonable. */
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const IMAGE_TYPES = new Set([".jpg", ".jpeg", ".png", ".gif"]);
+
+function updateBlock(update: FeedUpdate, index: number): string {
+  const counts = [
+    update.likes === null ? "" : `${update.likes} reactions`,
+    update.comments === null ? "" : `${update.comments} comments`,
+  ].filter((part) => part !== "");
+  return [
+    `## ${index + 1}. ${update.author}${update.promoted ? " (promoted)" : ""}${update.age === "" ? "" : ` · ${update.age}`}`,
+    update.authorLine,
+    update.reason === "" ? "" : `(${update.reason})`,
+    update.text === "" ? "(no text)" : clip(update.text, 600),
+    counts.join(", "),
+    update.url,
+  ]
+    .filter((line) => line !== "")
+    .join("\n");
+}
+
+/** The image at `path`, read for upload, or why not. */
+function imageAt(path: string): { ok: true; image: Image } | { ok: false; message: string } {
+  if (!isAbsolute(path)) return { ok: false, message: "Give the image as an absolute path." };
+  if (!IMAGE_TYPES.has(extname(path).toLowerCase())) {
+    return { ok: false, message: "The image must be a .jpg, .png or .gif file." };
+  }
+  try {
+    const size = statSync(path).size;
+    if (size > MAX_IMAGE_BYTES) return { ok: false, message: "The image is larger than 10 MB." };
+    const base64 = readFileSync(path).toString("base64");
+    return { ok: true, image: { filename: basename(path), base64, size } };
+  } catch (caught) {
+    return {
+      ok: false,
+      message: `Cannot read the image: ${caught instanceof Error ? caught.message : String(caught)}`,
+    };
+  }
+}
+
+function createPostTool(ctx: Ctx): ExtensionTool {
+  return tool(
+    ctx,
+    {
+      name: "linkedin_create_post",
+      description:
+        "Publish a post on the reader's LinkedIn, as text with at most one image. The reader is first shown the exact text, the image and who will see it on a confirm card; nothing is posted unless they confirm. Limited to a few a day.",
+      properties: {
+        text: { type: "string", description: "The post, exactly as it should appear." },
+        imagePath: {
+          type: "string",
+          description: "Absolute path of one .jpg, .png or .gif to attach.",
+        },
+        visibility: {
+          type: "string",
+          enum: ["anyone", "connections"],
+          description: "Who sees it (default anyone).",
+        },
+      },
+      required: ["text"],
+    },
+    async (client, args) => {
+      const asked = postFrom(args);
+      if (!asked.ok) return `Not posted: ${asked.message}`;
+      const early = client.refusal("post");
+      if (early !== null) return `Not posted: ${early.message}`;
+      if (!(await confirmed(ctx, postCard(asked.post, asked.path)))) return CANCELLED;
+      const post = await createPost(client, asked.post);
+      if (!post.ok) return post.reason === "unknown" ? post.message : `Not posted: ${post.message}`;
+      return `Posted on LinkedIn${post.value === "" ? "" : ` (${post.value})`}:\n\n${asked.post.text}`;
+    },
+  );
+}
+
+/** The post the arguments describe, its image read, or why not. */
+function postFrom(
+  args: ToolArgs,
+): { ok: true; post: NewPost; path: string } | { ok: false; message: string } {
+  const body = text(args, "text");
+  if (body === "") return { ok: false, message: "there is no text." };
+  const visibility: Visibility =
+    text(args, "visibility") === "connections" ? "CONNECTIONS_ONLY" : "ANYONE";
+  const path = text(args, "imagePath");
+  if (path === "") return { ok: true, post: { text: body, visibility }, path };
+  const read = imageAt(path);
+  if (!read.ok) return read;
+  return { ok: true, post: { text: body, visibility, image: read.image }, path };
+}
+
+/** The confirm card: the exact text, who sees it and the image. */
+function postCard(post: NewPost, path: string): ConfirmSpec {
+  const audience = post.visibility === "ANYONE" ? "anyone on LinkedIn" : "your connections";
+  const image = post.image === undefined ? "(none)" : `${path} (${post.image.size} bytes)`;
+  return {
+    title: "Publish a LinkedIn post",
+    summary: `Post to ${audience}${post.image === undefined ? "" : ", with one image"}: “${clip(post.text, 120)}”`,
+    details: `Visible to: ${audience}\nImage: ${image}\n\n${post.text}`,
+  };
+}
+
+export function feedTools(ctx: Ctx): ExtensionTool[] {
+  return [
+    tool(
+      ctx,
+      {
+        name: "linkedin_notifications",
+        description:
+          "The reader's LinkedIn notifications, newest first: who reacted, commented, viewed, changed jobs, and so on, each with its link.",
+        properties: {
+          count: { type: "number", description: "How many (default 10, up to 25)." },
+          start: { type: "number", description: "Skip this many, for the next page." },
+        },
+      },
+      async (client, args) => {
+        const count = Math.min(25, Math.max(1, whole(args, "count") ?? 10));
+        const start = Math.max(0, whole(args, "start") ?? 0);
+        const read = await notifications(client, start, count);
+        if (!read.ok) return read.message;
+        const { notifications: list, unseen, nextStart } = read.value;
+        if (list.length === 0) return "No notifications.";
+        const now = ctx.now();
+        return [
+          `${list.length} notifications${unseen === null ? "" : ` (${unseen} unseen)`}, newest first:`,
+          ...list.map(
+            (each) =>
+              `- ${each.read ? "" : "NEW "}${clip(each.text, 300)} | ${ago(each.at, now)} | ${each.url}`,
+          ),
+          nextStart === null ? "" : `More: start=${nextStart}.`,
+        ]
+          .filter((line) => line !== "")
+          .join("\n");
+      },
+    ),
+    tool(
+      ctx,
+      {
+        name: "linkedin_feed",
+        description:
+          "The reader's LinkedIn home feed, in LinkedIn's order: who posted, what, reactions and comments, and the post's link. Use it for \"what are the updates today\".",
+        properties: {
+          count: { type: "number", description: "How many updates (default 10, up to 20)." },
+          start: {
+            type: "number",
+            description: "Skip this many, for the next page (pass its token too).",
+          },
+          token: { type: "string", description: "The token the previous page ended with." },
+        },
+      },
+      async (client, args) => {
+        const count = Math.min(20, Math.max(1, whole(args, "count") ?? 10));
+        const start = Math.max(0, whole(args, "start") ?? 0);
+        const token = text(args, "token");
+        const read = await feed(client, start, count, token === "" ? undefined : token);
+        if (!read.ok) return read.message;
+        if (read.value.updates.length === 0) return "The feed answered no updates.";
+        const more =
+          read.value.token === null
+            ? ""
+            : `\n\nMore: start=${start + count}, token=${read.value.token}`;
+        return `# LinkedIn feed\n\n${read.value.updates.map((each, i) => updateBlock(each, start + i)).join("\n\n")}${more}`;
+      },
+    ),
+    createPostTool(ctx),
+  ];
+}

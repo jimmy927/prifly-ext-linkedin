@@ -11,12 +11,15 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Conversation, Me, Message, ProfileCard } from "./extract";
 
-/** Calls counted today, and when the last of a rate-limited kind went out. */
+/** The kinds of call that have a day counter (see pace.ts). */
+export type LimitedKind = "profile" | "search" | "send" | "invite" | "post" | "write";
+
+/** Calls counted today, and when the last of a spaced kind went out. */
 export type Ledger = {
   /** Local calendar day, `YYYY-MM-DD`. */
   day: string;
-  counts: { profile: number; search: number; send: number };
-  lastAt: { search: number; send: number };
+  counts: Record<LimitedKind, number>;
+  lastAt: Partial<Record<LimitedKind, number>>;
 };
 
 export type SentState = "pending" | "sent" | "failed" | "unknown";
@@ -27,28 +30,26 @@ export type SentEntry = { hash: string; at: number; state: SentState; detail?: s
 /** `dead` after a sign-out answer, `pausedUntil` (epoch ms) after a 429. */
 export type SessionFile = { dead?: { at: number; status: number }; pausedUntil?: number };
 
-export type QueryIdEntry = { id: string; capturedAt: string; source: string; stale: boolean };
+/** The GraphQL queries whose ids LinkedIn rotates with its front-end builds. */
+export type IdKind = "search" | "profile" | "feed" | "postCreate";
+
+export type QueryIdEntry = { id: string; foundAt: string; source: string };
 
 export type QueryIdsFile = {
-  search: QueryIdEntry;
-  profile: QueryIdEntry;
-  /** Epoch ms of the last capture attempt, so a failing one is not repeated on every call. */
-  triedAt?: number;
-  /** Why the last capture could not read a page (user scripts off, tab closed ...), if it could not. */
-  captureError?: string;
+  ids: Partial<Record<IdKind, QueryIdEntry>>;
+  /** Epoch ms of the last read of LinkedIn's bundles, so a failing one is not repeated on every call. */
+  refreshedAt?: number;
+  /** Why the last read found nothing, if it did not. */
+  refreshError?: string;
 };
 
 export type CacheFile = { fetchedAt: number; conversations: Conversation[]; me?: Me };
 
-/** thread id to the session that was started from it. */
-export type SessionsFile = Record<string, string>;
+/** What the status line last read: the connection count, which changes slowly. */
+export type StatusFile = { connections?: number; connectionsAt?: number };
 
-/**
- * What the poller last read of one thread: the messages as of `at` (the
- * conversation's `lastAt` then), the name of the person for a session's chip,
- * and `seenAt`, the time of the last message a session was given.
- */
-export type ThreadEntry = { at: number; messages: Message[]; name?: string; seenAt?: number };
+/** A thread's latest messages as of `at`, the conversation's `lastAt` then. */
+export type ThreadEntry = { at: number; messages: Message[] };
 
 /** Profiles read lately, by vanity name, so a person is not asked for twice in 7 days. */
 export type ProfilesFile = Record<string, { at: number; card: ProfileCard }>;
@@ -57,21 +58,30 @@ export type Files = {
   ledger: Ledger;
   sent: { entries: SentEntry[] };
   session: SessionFile;
-  "query-ids": QueryIdsFile | null;
+  "query-ids": QueryIdsFile;
   cache: CacheFile;
-  sessions: SessionsFile;
+  status: StatusFile;
   threads: Record<string, ThreadEntry>;
   profiles: ProfilesFile;
 };
 
+export const NO_COUNTS: Record<LimitedKind, number> = {
+  profile: 0,
+  search: 0,
+  send: 0,
+  invite: 0,
+  post: 0,
+  write: 0,
+};
+
 function defaults(): Files {
   return {
-    ledger: { day: "", counts: { profile: 0, search: 0, send: 0 }, lastAt: { search: 0, send: 0 } },
+    ledger: { day: "", counts: { ...NO_COUNTS }, lastAt: {} },
     sent: { entries: [] },
     session: {},
-    "query-ids": null,
+    "query-ids": { ids: {} },
     cache: { fetchedAt: 0, conversations: [] },
-    sessions: {},
+    status: {},
     threads: {},
     profiles: {},
   };
@@ -99,7 +109,7 @@ export class StateStore {
       const parsed: unknown = JSON.parse(readFileSync(this.path(name), "utf8"));
       if (!isRecord(parsed)) return fallback;
       // Defaults first, so a file written by an older version gains the fields added since.
-      return (fallback === null ? parsed : { ...fallback, ...parsed }) as Files[K];
+      return { ...fallback, ...parsed } as Files[K];
     } catch {
       return fallback;
     }

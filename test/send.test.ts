@@ -25,13 +25,9 @@ test("send posts the message with ODI's headers, retry never, and records it as 
     "x-restli-protocol-version": "2.0.0",
     "csrf-token": FAKE_CSRF,
   });
-  expect(sent?.options).toEqual({
-    site: "linkedin",
-    origin: "https://www.linkedin.com",
-    referer: "https://www.linkedin.com/messaging/",
-    cookies: ["JSESSIONID"],
-    retry: "never",
-  });
+  expect(sent?.options).toEqual({ site: "linkedin", cookies: ["JSESSIONID"], retry: "never" });
+  expect(sent?.request.origin).toBe("https://www.linkedin.com");
+  expect(sent?.request.referer).toBe("https://www.linkedin.com/");
   const body = JSON.parse(sent?.request.body ?? "{}");
   // A 1:1 reply is ODI's form: the other person's profile urn in hostRecipientUrns.
   expect(body.message.conversationUrn).toBeUndefined();

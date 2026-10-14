@@ -12,26 +12,11 @@ import { type HelperApi, type HelperState, helperOf } from "./helper";
 import type { LimitSettings } from "./pace";
 import type { StateStore } from "./state";
 
-export type Settings = Required<LimitSettings> & {
-  activeFrom: number;
-  activeTo: number;
-  pollMinutes: number;
-};
+export type Settings = Required<LimitSettings>;
 
 export const SETTING_DEFAULTS: Settings = {
-  activeFrom: 8,
-  activeTo: 22,
-  pollMinutes: 5,
   profileViewsPerDay: 10,
   searchesPerDay: 20,
-};
-
-/** What the poller and the recovery check remember between ticks. */
-export type Runs = {
-  lastPollAt: number;
-  lastRecoverAt: number;
-  poll: Promise<unknown> | null;
-  recover: Promise<{ ok: boolean }> | null;
 };
 
 export type Ctx = {
@@ -43,9 +28,8 @@ export type Ctx = {
   store: StateStore;
   settings: () => Settings;
   now: () => number;
-  runs: Runs;
-  /** Whether the session was dead the last time the chips were drawn: one notice per death. */
-  deadSeen: boolean;
+  /** When the status line last asked LinkedIn, and the check in flight. */
+  status: { checkedAt: number; running: Promise<void> | null };
 };
 
 function inRange(value: unknown, fallback: number, min: number, max: number): number {
@@ -57,9 +41,6 @@ function inRange(value: unknown, fallback: number, min: number, max: number): nu
 export function settingsOf(api: ExtensionApi): Settings {
   const given = api.settings ?? {};
   return {
-    activeFrom: inRange(given["activeFrom"], SETTING_DEFAULTS.activeFrom, 0, 23),
-    activeTo: inRange(given["activeTo"], SETTING_DEFAULTS.activeTo, 0, 24),
-    pollMinutes: inRange(given["pollMinutes"], SETTING_DEFAULTS.pollMinutes, 5, 120),
     profileViewsPerDay: inRange(
       given["profileViewsPerDay"],
       SETTING_DEFAULTS.profileViewsPerDay,
@@ -89,13 +70,8 @@ export function createCtx(
           log: (event, fields) =>
             api.log(event, fields as Record<string, string | number | boolean | null> | undefined),
         });
-  const runs: Runs = { lastPollAt: 0, lastRecoverAt: 0, poll: null, recover: null };
-  const deadSeen = client?.blocked()?.reason === "dead";
-  return { api, helper, client, store, settings, now, runs, deadSeen };
+  return { api, helper, client, store, settings, now, status: { checkedAt: 0, running: null } };
 }
-
-export const LOGIN_URL = "https://www.linkedin.com/login";
-export const MESSAGING_URL = "https://www.linkedin.com/messaging/";
 
 /** The Helper's state; a prifly without a Helper counts as one that has none installed. */
 export function helperState(ctx: Ctx): HelperState {

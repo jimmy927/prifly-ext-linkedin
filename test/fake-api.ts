@@ -11,6 +11,7 @@
  */
 
 import type {
+  ConfirmSpec,
   Decoration,
   DialogSpec,
   ExtensionApi,
@@ -177,10 +178,17 @@ export type FakeApi = {
   prompts: { sessionId: string; text: string }[];
   /** The sessions the fake prifly knows; push to add one. */
   sessions: ExtensionSession[];
+  /** Every `api.confirm` card, in order. */
+  confirms: ConfirmSpec[];
+  /** Every `api.status` line, in order. */
+  statuses: string[];
 };
 
 /** What a scripted dialog answers: the text it confirms, or null for cancel. */
 export type DialogScript = string | null | ((spec: DialogSpec) => string | null);
+
+/** How the confirm card answers: true for Confirm, false for Cancel. */
+export type ConfirmScript = boolean | ((spec: ConfirmSpec) => boolean);
 
 /** A fake `api`; parts left out of `options` are prifly's quiet defaults. */
 export function fakeApi(
@@ -192,6 +200,8 @@ export function fakeApi(
     helper?: HelperApi;
     /** How `api.dialog` answers: the confirmed text, or null for a cancel. Default: confirms the text as given. */
     dialog?: DialogScript;
+    /** How `api.confirm` answers. Default: Confirm. */
+    confirm?: ConfirmScript;
   } = {},
 ): FakeApi {
   let tools: ExtensionTool[] = [];
@@ -203,12 +213,20 @@ export function fakeApi(
     dialogs: [],
     prompts: [],
     sessions: [],
+    confirms: [],
+    statuses: [],
   };
   const script = options.dialog;
-  // The extension keeps its own HelperApi shape (see helper.ts), not the package's ExtensionHelperApi.
+  const confirmScript = options.confirm ?? true;
+  // The extension uses only part of the package's ExtensionHelperApi (see helper.ts).
   const api: Omit<ExtensionApi, "helper"> & { helper?: HelperApi } = {
     ...(options.helper === undefined ? {} : { helper: options.helper }),
-    features: ["settings", "start-session", "session-lookup"],
+    features: ["settings", "start-session", "session-lookup", "helper", "confirm", "status"],
+    confirm: async (spec) => {
+      fake.confirms.push(spec);
+      return typeof confirmScript === "function" ? confirmScript(spec) : confirmScript;
+    },
+    status: (line) => void fake.statuses.push(line),
     ...(options.settings === undefined ? {} : { settings: options.settings }),
     ...(options.connections === undefined ? {} : { connections: options.connections }),
     tools: {

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LinkedIn } from "../client";
+import { csrfFromCookie, LinkedIn } from "../client";
 import { classify, clearDead, isBlocked, RATE_LIMIT_PAUSE_MS } from "../session";
 import { StateStore } from "../state";
 import * as voyager from "../voyager";
@@ -11,6 +11,7 @@ import {
   DEAD_401,
   DEAD_999,
   FAKE_CSRF,
+  FAKE_JSESSIONID,
   fakeHelper,
   PRIME_URL,
   RATE_LIMITED,
@@ -19,12 +20,9 @@ import {
 import { rig, tempStore } from "./util";
 
 const MAILBOX = "urn:li:fsd_profile:ACoAAFakeProfile0001AAAAAAAAAAAAAAAAAAA";
-const LANE = {
-  site: "linkedin",
-  origin: "https://www.linkedin.com",
-  referer: "https://www.linkedin.com/messaging/",
-  cookies: ["JSESSIONID"],
-};
+const LANE = { site: "linkedin", cookies: ["JSESSIONID"] };
+/** ODI's Chrome plugin rule: this Origin and Referer on every LinkedIn call. */
+const ODI_RULE = { origin: "https://www.linkedin.com", referer: "https://www.linkedin.com/" };
 
 test("me: the request, its headers, origin, referer, retry and lane", async () => {
   const { client, fake } = rig();
@@ -43,8 +41,29 @@ test("me: the request, its headers, origin, referer, retry and lane", async () =
       url: "https://www.linkedin.com/voyager/api/me",
       method: "GET",
       headers: { "csrf-token": FAKE_CSRF },
+      ...ODI_RULE,
     },
     options: { ...LANE, retry: "safe" },
+  });
+});
+
+test("the csrf-token header is the JSESSIONID cookie without its quotes", async () => {
+  const { client, fake } = rig();
+  fake.queue({ body: {}, cookies: { JSESSIONID: '"ajax:1234567890"' } });
+  await client.me();
+  await client.me();
+  expect(FAKE_JSESSIONID).toBe(`"${FAKE_CSRF}"`);
+  // The priming answer carried the fake browser's JSESSIONID; the first /me answer a new one.
+  expect(fake.fetches[1]?.request.headers?.["csrf-token"]).toBe(FAKE_CSRF);
+  expect(fake.fetches[2]?.request.headers?.["csrf-token"]).toBe("ajax:1234567890");
+  expect(csrfFromCookie('"ajax:42"')).toBe("ajax:42");
+  expect(csrfFromCookie("ajax:42")).toBe("ajax:42");
+});
+
+test("a header named csrf-token in any case is replaced, never sent twice", () => {
+  expect(voyager.withCsrf({ "CSRF-Token": "forged", accept: "x" }, "ajax:1")).toEqual({
+    accept: "x",
+    "csrf-token": "ajax:1",
   });
 });
 
@@ -58,6 +77,7 @@ test("conversations: GraphQL headers, ODI's url, parsed, and kept in cache.json"
     url: voyager.conversations(MAILBOX).url,
     method: "GET",
     headers: voyager.headersFor("graphql", FAKE_CSRF),
+    ...ODI_RULE,
   });
   expect(fake.voyager()[1]?.options).toEqual({ ...LANE, retry: "safe" });
   const cache = store.read("cache");
@@ -184,6 +204,7 @@ test("classify covers each answer", () => {
     body = "{}",
   ) => ({
     status,
+    statusText: "",
     headers: {},
     url,
     body,
@@ -195,7 +216,7 @@ test("classify covers each answer", () => {
   expect(classify(answer(429))).toBe("rate-limited");
   expect(classify(answer(500))).toBe("error");
   expect(classify(answer(404))).toBe("error");
-  expect(classify({ state: "unknown" })).toBe("unknown");
+  expect(classify({ state: "unknown", commandId: "c" })).toBe("unknown");
   expect(classify(answer(200, "{}", '{"status":403}'))).toBe("dead");
   for (const path of ["/login", "/checkpoint/challenge/x", "/authwall?trk=1", "/uas/login"]) {
     expect(classify(answer(200, `https://www.linkedin.com${path}`))).toBe("dead");
@@ -218,5 +239,6 @@ test("a fresh client with a fake helper takes pacing from setupPacing", async ()
   setupPacing(fake.api);
   expect(fake.paced).toEqual([
     { site: "linkedin", options: { gapMs: 25000, jitter: 0.2, maxPerHour: 60 } },
+    { site: "licdn", options: { gapMs: 1000, jitter: 0.2, maxPerHour: 120 } },
   ]);
 });

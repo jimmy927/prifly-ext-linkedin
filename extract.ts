@@ -8,7 +8,28 @@
  * Both reply shapes ODI knows are read: the live one (`data.data.<query>` with
  * `*elements` references into `included[]`) and the older one (`data.<query>`
  * with the entities inline under `elements`).
+ *
+ * Notifications and the feed are read in `extract-feed.ts`, the flagship-web
+ * (RSC) answers in `rsc.ts`.
  */
+
+import {
+  collectionOf,
+  elementsOf,
+  includedOf,
+  isRecord,
+  lookupOf,
+  type Rec,
+  recordAt,
+  records,
+  resolve,
+  str,
+  textOf,
+  typeIs,
+  vanityOf,
+} from "./json";
+
+export { isRecord };
 
 export type Person = { name: string; headline: string; vanity: string; urn: string };
 
@@ -50,96 +71,15 @@ export type ProfileCard = {
   about: string;
   experience: string[];
   education: string[];
-  /** Where it was read: LinkedIn's GraphQL, or the rendered page. */
-  source: "graphql" | "page";
+  /** What the member shares with the reader; absent on a card kept by an older version. */
+  contact?: Contact;
 };
 
-type Rec = Record<string, unknown>;
-
-export function isRecord(value: unknown): value is Rec {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function str(value: unknown): string {
-  return typeof value === "string" ? value : "";
-}
-
-function recordAt(value: unknown, key: string): Rec | null {
-  const found = isRecord(value) ? value[key] : undefined;
-  return isRecord(found) ? found : null;
-}
-
-function records(value: unknown): Rec[] {
-  return Array.isArray(value) ? value.filter(isRecord) : [];
-}
-
-/** An AttributedText `{ text }`, or a plain string. */
-function textOf(value: unknown): string {
-  return typeof value === "string" ? value : str(isRecord(value) ? value["text"] : undefined);
-}
-
-function typeIs(entity: Rec, suffix: string): boolean {
-  return str(entity["$type"]).endsWith(suffix);
-}
-
-function includedOf(body: unknown): Rec[] {
-  return isRecord(body) ? records(body["included"]) : [];
-}
-
-function lookupOf(included: Rec[]): Map<string, Rec> {
-  const lookup = new Map<string, Rec>();
-  for (const entity of included) {
-    const urn = str(entity["entityUrn"]);
-    if (urn !== "") lookup.set(urn, entity);
-  }
-  return lookup;
-}
-
-/** The query's collection: `data.data.<query>` (live) or `data.<query>` (older), the first with elements. */
-function collectionOf(body: unknown): Rec | null {
-  const data = recordAt(body, "data");
-  if (data === null) return null;
-  const inner = recordAt(data, "data") ?? data;
-  for (const value of Object.values(inner)) {
-    if (isRecord(value) && ("elements" in value || "*elements" in value)) return value;
-  }
-  return null;
-}
-
-function resolve(refs: unknown, lookup: Map<string, Rec>): Rec[] {
-  if (!Array.isArray(refs)) return [];
-  const found: Rec[] = [];
-  for (const ref of refs) {
-    const entity = typeof ref === "string" ? lookup.get(ref) : undefined;
-    if (entity !== undefined) found.push(entity);
-  }
-  return found;
-}
-
-/** The collection's entities: by reference, inline, or failing both every included entity of that type. */
-function elementsOf(body: unknown, typeSuffix: string): Rec[] {
-  const included = includedOf(body);
-  const collection = collectionOf(body);
-  const referenced = resolve(collection?.["*elements"], lookupOf(included));
-  if (referenced.length > 0) return referenced;
-  const inline = records(collection?.["elements"]);
-  if (inline.length > 0) return inline;
-  return included.filter((entity) => typeIs(entity, typeSuffix));
-}
+export type Contact = { email: string; phones: string[]; websites: string[] };
 
 function cursorOf(body: unknown, key: string): string | null {
   const value = recordAt(collectionOf(body), "metadata")?.[key];
   return typeof value === "string" && value !== "" ? value : null;
-}
-
-function vanityOf(url: string): string {
-  const match = /\/in\/([^/?#]+)/.exec(url);
-  const raw = match?.[1] ?? "";
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return raw;
-  }
 }
 
 /** A MessagingParticipant (a member, else an organisation) as a Person. */
@@ -344,12 +284,32 @@ function locationOf(profile: Rec, included: Rec[], lookup: Map<string, Rec>): st
   return str(geo?.["defaultLocalizedName"]);
 }
 
-/** The main profile card (name, headline, place, About, top roles and schools). */
-export function parseProfile(body: unknown): ProfileCard | null {
+function contactOf(profile: Rec): Contact {
+  const email = str(recordAt(profile, "emailAddress")?.["emailAddress"]);
+  const phones = records(profile["phoneNumbers"])
+    .map((each) => str(recordAt(each, "phoneNumber")?.["number"]))
+    .filter((each) => each !== "");
+  const websites = records(profile["websites"])
+    .map((each) => str(each["url"]))
+    .filter((each) => each !== "");
+  return { email, phones, websites };
+}
+
+/**
+ * The profile card (name, headline, place, About, top roles and schools) and
+ * the contact info the member shares with the reader. With several profiles in
+ * the answer (the reader's own comes along), the one named `vanity` wins, then
+ * the one that carries contact fields, as ODI's `contactinfo.py` picks it.
+ */
+export function parseProfile(body: unknown, vanity = ""): ProfileCard | null {
   const included = includedOf(body);
-  const profile = included.find(
+  const profiles = included.filter(
     (entity) => typeIs(entity, ".Profile") && str(entity["publicIdentifier"]) !== "",
   );
+  const profile =
+    profiles.find((each) => vanity !== "" && str(each["publicIdentifier"]) === vanity) ??
+    profiles.find((each) => "phoneNumbers" in each || "emailAddress" in each) ??
+    profiles[0];
   if (profile === undefined) return null;
   return {
     vanity: str(profile["publicIdentifier"]),
@@ -364,49 +324,8 @@ export function parseProfile(body: unknown): ProfileCard | null {
     education: included
       .filter((each) => typeIs(each, ".Education"))
       .map((each) => lineOf(each, "schoolName", "degreeName")),
-    source: "graphql",
+    contact: contactOf(profile),
   };
-}
-
-function strings(value: unknown): string[] {
-  return Array.isArray(value)
-    ? value.filter((each): each is string => typeof each === "string" && each !== "")
-    : [];
-}
-
-/** What `PROFILE_PAGE_CODE` returns, as a card; null when the page gave no name. */
-export function parsePageProfile(value: unknown): ProfileCard | null {
-  if (!isRecord(value) || str(value["name"]) === "") return null;
-  return {
-    vanity: vanityOf(str(value["href"])),
-    urn: "",
-    name: str(value["name"]),
-    headline: str(value["headline"]),
-    location: str(value["location"]),
-    about: str(value["about"]),
-    experience: strings(value["experience"]),
-    education: strings(value["education"]),
-    source: "page",
-  };
-}
-
-/** What `SEARCH_PAGE_CODE` returns, as people. */
-export function parsePageSearch(value: unknown): SearchPerson[] {
-  const people: SearchPerson[] = [];
-  for (const result of records(isRecord(value) ? value["results"] : undefined)) {
-    const url = str(result["url"]);
-    const vanity = vanityOf(url);
-    if (vanity === "" || str(result["name"]) === "") continue;
-    people.push({
-      name: str(result["name"]),
-      headline: str(result["headline"]),
-      location: str(result["location"]),
-      vanity,
-      urn: "",
-      url: `https://www.linkedin.com/in/${vanity}/`,
-    });
-  }
-  return people;
 }
 
 /** The urn a send returned for the new message, if the reply names one. */

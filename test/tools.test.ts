@@ -1,30 +1,26 @@
 import { expect, test } from "bun:test";
-import { conv, DAY, extRig, MINUTE, seed } from "./ext-rig";
+import { SIGNED_OUT } from "../failure";
+import { conv, DAY, extRig, MINUTE, seed, TOOL_NAMES } from "./ext-rig";
 import { DEAD_999, UNKNOWN } from "./fake-helper";
 import { freshIds } from "./util";
 
 const THREAD = "2-FakeBlob0001AAAAAAAAAAAAAAAAAAAAAAAA";
 
-const TOOLS = [
-  "linkedin_me",
-  "linkedin_my_conversations",
-  "linkedin_thread",
-  "linkedin_search_people",
-  "linkedin_profile",
-  "linkedin_send_message",
-];
-
 const ARGS: Record<string, Record<string, unknown>> = {
   linkedin_thread: { thread: THREAD },
+  linkedin_send_message: { thread: THREAD, text: "Hello" },
   linkedin_search_people: { keywords: "designer" },
   linkedin_profile: { url: "https://www.linkedin.com/in/someone/" },
-  linkedin_send_message: { thread: THREAD, text: "Hello" },
+  linkedin_contact_info: { url: "https://www.linkedin.com/in/someone/" },
+  linkedin_send_invitation: { profileUrl: "https://www.linkedin.com/in/someone/" },
+  linkedin_create_post: { text: "Hello" },
+  linkedin_api: { path: "/voyager/api/me" },
 };
 
-test("the six tools are registered by activate's list", async () => {
+test("every tool is registered by activate's list", async () => {
   const r = extRig();
   await r.tool("linkedin_me");
-  expect(r.fake.tools().map((tool) => tool.name)).toEqual(TOOLS);
+  expect(r.fake.tools().map((tool) => tool.name)).toEqual(TOOL_NAMES);
 });
 
 test("linkedin_me says who is signed in, with the profile address", async () => {
@@ -102,19 +98,16 @@ test("linkedin_profile is a card, and a second ask within 7 days costs nothing",
   expect(r.helper.fetches.length).toBeGreaterThan(asked);
 });
 
-test("search and profile say they are unavailable until the query ids are captured", async () => {
+test("linkedin_contact_info reads the same profile call, and says when nothing is shared", async () => {
   const r = extRig();
-  // No usable ids, and the page scripts fail: nothing can be read.
-  r.ctx.store.write("query-ids", {
-    search: { id: "", capturedAt: "", source: "", stale: true },
-    profile: { id: "", capturedAt: "", source: "", stale: true },
-  });
-  expect(await r.tool("linkedin_search_people", { keywords: "designer" })).toContain(
-    "unavailable until LinkedIn's query ids are captured",
+  freshIds(r.ctx.store);
+  const url = "https://www.linkedin.com/in/elin-sjoberg-demo/";
+  expect(await r.tool("linkedin_contact_info", { url })).toBe(
+    "# Contact info of Elin Sjöberg\nhttps://www.linkedin.com/in/elin-sjoberg-demo/\nElin Sjöberg shares no email, phone or website with you.",
   );
-  expect(await r.tool("linkedin_profile", { url: "someone" })).toContain(
-    "unavailable until LinkedIn's query ids are captured",
-  );
+  const asked = r.helper.fetches.length;
+  await r.tool("linkedin_profile", { url });
+  expect(r.helper.fetches).toHaveLength(asked);
 });
 
 test("every tool refuses with a line while the Helper is not connected, and calls nothing", async () => {
@@ -124,28 +117,46 @@ test("every tool refuses with a line while the Helper is not connected, and call
     ["not-installed", "The prifly Helper is not installed"],
   ] as const) {
     const r = extRig({ status: { state } });
-    for (const name of TOOLS) {
+    for (const name of TOOL_NAMES) {
       expect(await r.tool(name, ARGS[name] ?? {})).toContain(line);
     }
     expect(r.helper.fetches).toHaveLength(0);
-    expect(r.fake.dialogs).toHaveLength(0);
+    expect(r.fake.confirms).toHaveLength(0);
   }
 });
 
-test("every tool refuses with “Sign in to LinkedIn in your browser” once the session is dead", async () => {
+test("after a 401, 403 or 999 every tool stops and says to ask the reader to sign in", async () => {
   const r = extRig();
   r.helper.queue(DEAD_999);
-  expect(await r.tool("linkedin_me")).toContain("Sign in to LinkedIn in your browser");
+  expect(await r.tool("linkedin_my_conversations")).toBe(SIGNED_OUT);
+  expect(SIGNED_OUT).toContain("Ask the reader to sign in to LinkedIn in their browser");
   const calls = r.helper.fetches.length;
-  for (const name of TOOLS) {
-    expect(await r.tool(name, ARGS[name] ?? {})).toContain("Sign in to LinkedIn in your browser");
+  for (const name of TOOL_NAMES.filter((each) => each !== "linkedin_me")) {
+    expect(await r.tool(name, ARGS[name] ?? {})).toBe(SIGNED_OUT);
   }
   expect(r.helper.fetches).toHaveLength(calls);
-  expect(r.fake.dialogs).toHaveLength(0);
+  expect(r.fake.confirms).toHaveLength(0);
+});
+
+test("linkedin_me after the reader signed in again clears the stop; refused again, it stays", async () => {
+  const r = extRig();
+  r.helper.queue(DEAD_999, 2);
+  await r.tool("linkedin_my_conversations");
+  expect(await r.tool("linkedin_me")).toBe(SIGNED_OUT);
+  expect(r.ctx.client?.blocked()).toMatchObject({ reason: "dead" });
+  expect(await r.tool("linkedin_me")).toContain("Session: alive.");
+  expect(r.ctx.client?.blocked()).toBeNull();
 });
 
 test("an answer that never arrived is a line, not an exception", async () => {
   const r = extRig();
   r.helper.queue(UNKNOWN, 1);
   expect(await r.tool("linkedin_me")).toContain("did not arrive");
+});
+
+test("each tool call redraws the status line", async () => {
+  const r = extRig();
+  seed(r, [conv("t1", { unread: 1 }), conv("t2")]);
+  await r.tool("linkedin_my_conversations");
+  expect(r.fake.statuses.at(-1)).toBe("Connected through Chrome 154 · 1 unread");
 });

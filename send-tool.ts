@@ -1,8 +1,8 @@
 /**
- * `linkedin_send_message`: draft first. The session proposes a text; prifly's
- * dialog shows it to the reader, who may edit it; only the confirmed text is
- * sent, through the client's guarded `send` (12 h duplicate refusal, `pending`
- * written before the fetch, an unknown answer never retried).
+ * `linkedin_send_message`: the session writes the text; prifly's confirm card
+ * shows the reader exactly that text and who it goes to; only on Confirm is
+ * it sent, through the client's guarded `send` (12 h duplicate refusal,
+ * `pending` written before the fetch, an unknown answer never retried).
  */
 
 import type { ExtensionTool } from "@prifly/extension-api";
@@ -12,14 +12,14 @@ import type { Message } from "./extract";
 import { clip, namesOf, stamp } from "./format";
 import { conversationOf, messagesOf } from "./inbox";
 import { profileOf } from "./profiles";
-import { text, tool } from "./tool-kit";
+import { CANCELLED, confirmed, text, tool } from "./tool-kit";
 
-export const CANCELLED = "Not sent: the reader cancelled";
+export { CANCELLED };
 
 type Target = { send: Pick<SendArgs, "thread" | "profileUrn">; name: string; context: string };
 type Resolved = { ok: true; target: Target } | { ok: false; message: string };
 
-/** The last three messages, as the dialog's description. */
+/** The last three messages, for the card. */
 function lastThree(messages: Message[]): string {
   return messages
     .slice(-3)
@@ -54,24 +54,16 @@ async function resolveProfile(ctx: Ctx, client: LinkedIn, profile: string): Prom
     target: {
       send: { profileUrn: read.card.urn },
       name: read.card.name,
-      context: `${read.card.headline}\nA new conversation: there are no earlier messages.`,
+      context: "A new conversation: there are no earlier messages.",
     },
   };
 }
 
-/** Sends what the reader confirmed, and says what went out. */
-async function sendConfirmed(
-  client: LinkedIn,
-  args: SendArgs,
-  name: string,
-  draft: string,
-): Promise<string> {
-  if (args.text === "") return "Not sent: the reader emptied the text.";
-  const sent = await client.send(args);
-  if (!sent.ok) return sent.reason === "unknown" ? sent.message : `Not sent: ${sent.message}`;
-  const changed =
-    args.text === draft ? "" : "\n\nThe reader edited your draft; this is the text that went out.";
-  return `Sent to ${name} on LinkedIn:\n\n${args.text}${changed}`;
+/** The recipient: a thread when given, else a profile. */
+function resolve(ctx: Ctx, client: LinkedIn, thread: string, profile: string): Promise<Resolved> {
+  if (thread !== "") return resolveThread(ctx, client, thread);
+  if (profile !== "") return resolveProfile(ctx, client, profile);
+  return Promise.resolve({ ok: false, message: "Not sent: say which thread or profileUrl." });
 }
 
 export function sendTool(ctx: Ctx): ExtensionTool {
@@ -80,38 +72,31 @@ export function sendTool(ctx: Ctx): ExtensionTool {
     {
       name: "linkedin_send_message",
       description:
-        "Propose a LinkedIn message. The reader is shown the draft in a dialog and may edit it; nothing is sent unless they confirm, and what they confirmed is what goes. Reply in a thread with `thread`, or start a conversation with `profileUrl`. The same text to the same person is refused for 12 hours.",
+        "Send a LinkedIn message. The reader is first shown the exact text and the recipient on a confirm card; nothing is sent unless they confirm. Reply in a thread with `thread`, or start a conversation with `profileUrl`. The same text to the same person is refused for 12 hours.",
       properties: {
         thread: { type: "string", description: "The thread id from linkedin_my_conversations." },
         profileUrl: { type: "string", description: "A linkedin.com/in/… url, to message first." },
-        text: { type: "string", description: "The message, as you propose to send it." },
+        text: { type: "string", description: "The message, exactly as it should go." },
       },
       required: ["text"],
     },
-    async (client, args, tctx) => {
+    async (client, args) => {
       const draft = text(args, "text");
-      const thread = text(args, "thread");
-      const profile = text(args, "profileUrl");
       if (draft === "") return "Not sent: there is no text.";
-      if (thread === "" && profile === "") return "Not sent: say which thread or profileUrl.";
-      const resolved =
-        thread !== ""
-          ? await resolveThread(ctx, client, thread)
-          : await resolveProfile(ctx, client, profile);
+      const resolved = await resolve(ctx, client, text(args, "thread"), text(args, "profileUrl"));
       if (!resolved.ok) return resolved.message;
       const { send, name, context } = resolved.target;
       const refused = client.sendRefusal({ ...send, text: draft });
       if (refused !== null) return `Not sent: ${refused.message}`;
-      const edited = await ctx.api.dialog({
-        sessionId: tctx.session,
-        title: `Send on LinkedIn to ${name}`,
-        description: context,
-        text: draft,
-        rows: 8,
-        confirm: "Send on LinkedIn",
+      const ok = await confirmed(ctx, {
+        title: "Send a LinkedIn message",
+        summary: `Send to ${name} on LinkedIn: “${clip(draft, 120)}”`,
+        details: `To: ${name}\n\n${draft}\n\n--- Earlier in the conversation ---\n${context}`,
       });
-      if (edited === null) return CANCELLED;
-      return sendConfirmed(client, { ...send, text: edited.trim() }, name, draft);
+      if (!ok) return CANCELLED;
+      const sent = await client.send({ ...send, text: draft });
+      if (!sent.ok) return sent.reason === "unknown" ? sent.message : `Not sent: ${sent.message}`;
+      return `Sent to ${name} on LinkedIn:\n\n${draft}`;
     },
   );
 }

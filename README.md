@@ -1,64 +1,80 @@
 # prifly-ext-linkedin
 
-Your LinkedIn inbox in prifly. It reads your own LinkedIn (messages, the people
-in them, their profiles) through your signed-in browser, and sends a reply only
-after you approve the draft.
+Your LinkedIn as tools for any prifly session. Ask in plain words ("what are
+the updates today", "who invited me", "reply to Sofia that Thursday works")
+and the session answers through the `linkedin_*` tools. There is no board,
+chip or launcher.
 
-**It needs the prifly Helper**, the browser extension that runs this plugin's
+The tools call LinkedIn's own internal API (Voyager REST and GraphQL, and the
+flagship-web calls) with your signed-in browser's session, the way ODI's
+Artemis helper does. No LinkedIn tab is opened and no page is read.
+
+**It needs the prifly Helper**, the browser extension that makes this plugin's
 requests inside your own signed-in browser. Install it and pair it with prifly
-in Settings → Browser Helper. Without it the launcher shows one row, "Set up
-the prifly Helper" whose line says what is missing. The status bar is never
-used.
-There is no LinkedIn app to register and no password or token to give anyone.
+in Settings → Browser Helper. There is no LinkedIn app to register and no
+password or token to give anyone.
 
-## What you get
+## The tools
 
-- **A launcher, "From a LinkedIn conversation…"**: your inbox as a board with
-  the columns Unread, Your turn, Their turn and Older (no activity in 14 days).
-  Picking a thread fills the New session form with the whole conversation, who
-  it is with and the thread's address. The session carries a chip,
-  "LinkedIn: Name · N new", whose menu opens the thread in your browser and,
-  only when you pick it, brings the new messages into the session.
-- **Six tools** for every session: `linkedin_me`, `linkedin_my_conversations`,
-  `linkedin_thread`, `linkedin_search_people`, `linkedin_profile` and
-  `linkedin_send_message`. A send shows you the draft in a dialog, which you
-  may edit; nothing goes until you confirm. The same text to the same person
-  is refused for 12 hours.
-- **The Helper's state on the board**, not in the status bar: a "prifly Helper
-  connected · N unread" row and "Check for new messages now" under the board,
-  or one row saying what is missing ("Helper offline", "needs pairing", "not
-  installed", "Sign in to LinkedIn in your browser").
+| Tool | What it does |
+|---|---|
+| `linkedin_me` | Who is signed in; after you sign in again, the check that lets the others run |
+| `linkedin_my_conversations`, `linkedin_thread` | Your inbox, and one conversation as Markdown |
+| `linkedin_send_message` | A reply in a thread, or a first message to a profile (confirm card) |
+| `linkedin_notifications` | Your notifications, newest first |
+| `linkedin_feed` | Your home feed: who posted what, reactions, comments, links |
+| `linkedin_create_post` | A post, with at most one image (confirm card) |
+| `linkedin_search_people`, `linkedin_profile`, `linkedin_contact_info` | People search, a profile card, the email/phones/websites a member shares with you |
+| `linkedin_connection_count`, `linkedin_connections` | How many connections you have, and the list ten at a time |
+| `linkedin_invitations`, `linkedin_send_invitation` | Invitations waiting for you; inviting someone, with an optional note (confirm card) |
+| `linkedin_api` | Any other internal call under `/voyager/api/` or `/flagship-web/`; anything but a GET gets a confirm card |
+
+Every write first shows prifly's confirm card with exactly what will go out
+and to whom. Cancel, and the tool answers "Not done: you cancelled" and sends
+nothing. The same message text to the same person is refused for 12 hours.
+
+Settings → Extensions shows one line for the plugin: "Connected through
+Chrome · 812 connections · 3 unread", or what is missing ("prifly Helper
+offline", "Signed out of LinkedIn"). It asks LinkedIn at most every 15
+minutes.
 
 ## Staying on the safe side of LinkedIn
 
-One LinkedIn call at a time, at least 25 s apart and at most 60 an hour. The
-inbox is read every 5 minutes (setting), only between your active hours and
-only one page, plus the threads that changed (at most 10 a poll). Profile
-views (10 a day) and searches (20 a day) are capped by settings. The first
-sign-out answer (401, 403, 999 or a redirect to a login or checkpoint page)
-stops every call until a `/me` check succeeds; it is repeated every 30
-minutes, or when you pick the sign-in row on the board.
+One LinkedIn call at a time, at least 25 s apart (±20%) and at most 60 an
+hour, as ODI paces its bots. Day caps: 10 profiles and 20 searches (both
+settings), 30 messages, 15 invitations, 5 posts and 20 `linkedin_api` writes;
+searches and writes also need 60 s between them. The first sign-out answer
+(401, 403, 999, or a redirect to a login or checkpoint page) stops every call
+until a `/me` check succeeds: sign in to LinkedIn in your browser, then ask the
+session to check (`linkedin_me`). A 429 pauses everything for 12 hours.
+
+LinkedIn rotates the ids of some GraphQL queries (search, profile, feed,
+posting). The plugin finds the current ones in LinkedIn's own script bundles,
+fetched through the Helper, when LinkedIn answers 400 to an old one.
+`docs/page-notes.md` lists every request, its answer and what is verified.
 
 ## Where things are
 
 | File | What it is |
 |---|---|
-| `prifly-extension.json` | Manifest: the Helper site, the launcher, the settings |
-| `index.ts` | What prifly imports: `activate` and the launcher hooks |
-| `runtime.ts`, `context.ts` | Wiring, and what the parts share (api, client, store, settings, clock) |
-| `tools.ts`, `send-tool.ts`, `tool-kit.ts` | The six tools |
-| `poller.ts` | The timed inbox read, `pollNow()` and the dead-session re-check |
-| `board.ts`, `launch-prompt.ts` | The board, a thread opened whole, the launch prompt |
-| `chips.ts` | The session chips, and the Helper-state text the board shows |
-| `inbox.ts`, `profiles.ts`, `format.ts` | The cached inbox and threads, kept profiles, plain formatting |
-| `client.ts` and its neighbours | The LinkedIn client: recipes, parsing, pacing, the dead-session rule, the send guard |
-| `helper.ts` | The only module that touches `api.helper` |
+| `prifly-extension.json` | Manifest: the Helper sites and the settings |
+| `index.ts`, `runtime.ts`, `context.ts` | `activate`, the wiring, and what the parts share |
+| `tools.ts`, `network-tools.ts`, `feed-tools.ts`, `send-tool.ts`, `api-tool.ts`, `tool-kit.ts` | The tools, and the confirm card every write goes through |
+| `status.ts` | The status line |
+| `client.ts` | Every LinkedIn call: CSRF token, Origin/Referer, the sign-out stop, query-id refresh |
+| `voyager.ts`, `recipes-network.ts`, `recipes-feed.ts` | The requests, as pure functions |
+| `extract.ts`, `extract-feed.ts`, `rsc.ts`, `json.ts` | Reading LinkedIn's answers |
+| `query-ids.ts` | Finding the current query ids in LinkedIn's bundles |
+| `network.ts`, `posts.ts`, `inbox.ts`, `profiles.ts` | The calls behind the network, feed and posting tools; the kept inbox and profiles |
+| `pace.ts`, `session.ts`, `guard.ts`, `state.ts` | Pacing and day caps, the sign-out rule, the 12 h send guard, the state files |
+| `helper.ts` | The only module that touches `api.helper`, and only its `fetch` |
 
 ## Checks
 
-`bun test test/`, `bun run typecheck` and `bun run check`. The tests run
-against a fake Helper (`test/fake-helper.ts`) that answers from scrubbed
-recordings in `test/replies/`, and a fake api (`test/fake-api.ts`).
+`bun test`, `bun run typecheck` and `bun run check`. The tests run against a
+fake Helper (`test/fake-helper.ts`) that answers from scrubbed recordings in
+`test/replies/` and invented replies, and a fake api (`test/fake-api.ts`)
+whose confirm card can be cancelled.
 
 ## License and contributing
 

@@ -8,8 +8,8 @@ import { type Ctx, createCtx } from "../context";
 import type { Conversation, Person } from "../extract";
 import type { HelperStatus } from "../helper";
 import { storeIn } from "../state";
-import { type DialogScript, type FakeApi, fakeApi } from "./fake-api";
-import { type FakeHelper, fakeHelper } from "./fake-helper";
+import { type ConfirmScript, type FakeApi, fakeApi } from "./fake-api";
+import { type FakeHelper, fakeHelper, type Route } from "./fake-helper";
 import { type Clock, clock } from "./util";
 
 export type ExtRig = {
@@ -23,18 +23,21 @@ export type ExtRig = {
 
 export function extRig(
   options: {
-    dialog?: DialogScript;
+    confirm?: ConfirmScript;
     status?: Partial<HelperStatus>;
     settings?: SettingValues;
-    tools?: boolean;
+    routes?: Route[];
   } = {},
 ): ExtRig {
-  const helper = fakeHelper(options.status === undefined ? {} : { status: options.status });
+  const helper = fakeHelper({
+    ...(options.status === undefined ? {} : { status: options.status }),
+    ...(options.routes === undefined ? {} : { routes: options.routes }),
+  });
   const folder = mkdtempSync(join(tmpdir(), "linkedin-ext-"));
   const fake = fakeApi({
     helper: helper.api,
     folder,
-    ...(options.dialog === undefined ? {} : { dialog: options.dialog }),
+    ...(options.confirm === undefined ? {} : { confirm: options.confirm }),
     ...(options.settings === undefined ? {} : { settings: options.settings }),
   });
   const time = clock();
@@ -75,7 +78,7 @@ export function conv(threadId: string, over: Partial<Conversation> = {}): Conver
   };
 }
 
-/** Puts conversations into the board's cache, read just now. */
+/** Puts conversations into the cache, read just now. */
 export function seed(rig: Pick<ExtRig, "ctx">, conversations: Conversation[]): void {
   rig.ctx.store.update("cache", (cache) => ({
     ...cache,
@@ -83,6 +86,25 @@ export function seed(rig: Pick<ExtRig, "ctx">, conversations: Conversation[]): v
     conversations,
   }));
 }
+
+/** Every tool, in the order `makeTools` registers them. */
+export const TOOL_NAMES = [
+  "linkedin_me",
+  "linkedin_my_conversations",
+  "linkedin_thread",
+  "linkedin_send_message",
+  "linkedin_search_people",
+  "linkedin_profile",
+  "linkedin_contact_info",
+  "linkedin_connection_count",
+  "linkedin_connections",
+  "linkedin_invitations",
+  "linkedin_send_invitation",
+  "linkedin_notifications",
+  "linkedin_feed",
+  "linkedin_create_post",
+  "linkedin_api",
+];
 
 export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;

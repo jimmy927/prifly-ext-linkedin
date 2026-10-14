@@ -28,12 +28,17 @@ export function clock(start: number = NOON): Clock {
   };
 }
 
-/** Query ids captured and fresh, so profile and search go straight to GraphQL. */
-export function freshIds(store: StateStore): void {
-  const entry = (id: string) => ({ id, capturedAt: "2026-10-11", source: "test", stale: false });
+/** Query ids found today: search aaa…, profile bbb…, feed ccc…, post-create ddd…. */
+export function freshIds(store: StateStore, refreshedAt = 0): void {
+  const entry = (id: string) => ({ id, foundAt: "2026-10-12", source: "test" });
   store.write("query-ids", {
-    search: entry("a".repeat(32)),
-    profile: entry("b".repeat(32)),
+    ids: {
+      search: entry("a".repeat(32)),
+      profile: entry("b".repeat(32)),
+      feed: entry("c".repeat(32)),
+      postCreate: entry("d".repeat(32)),
+    },
+    refreshedAt,
   });
 }
 

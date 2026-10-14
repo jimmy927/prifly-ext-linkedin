@@ -4,7 +4,8 @@
  * request, so a test can assert the url, headers, origin, referer, retry and
  * the lane. `queue` plays one-off answers first: a 401, a 999, a checkpoint
  * redirect, a 429, `{ state: "unknown" }`; `setStatus` takes the Helper
- * offline.
+ * offline. It also carries `tab`, `run` and `screenshot`, which the plugin
+ * must never call: each call is recorded in `forbidden`.
  *
  *     const fake = fakeHelper();
  *     fake.queue(DEAD_999);
@@ -16,11 +17,8 @@ import type {
   HelperApi,
   HelperFetchOptions,
   HelperFetchResult,
-  HelperPace,
   HelperRequest,
-  HelperRunOptions,
   HelperStatus,
-  HelperTab,
 } from "../helper";
 import conversationList from "./replies/conversation-list.json";
 import me from "./replies/me.json";
@@ -56,12 +54,13 @@ export const CHECKPOINT: FakeReply = {
 export const RATE_LIMITED: FakeReply = { status: 429, body: "" };
 export const UNKNOWN: FakeReply = { state: "unknown" };
 
-/** The cookie jar the fake Helper hands back for `cookies: ["JSESSIONID"]`. */
+/** The JSESSIONID the fake browser holds, quoted as LinkedIn sets it, and the token it makes. */
 export const FAKE_CSRF = "ajax:7000000000000001";
+export const FAKE_JSESSIONID = `"${FAKE_CSRF}"`;
 
 export const PRIME_URL = "https://www.linkedin.com/robots.txt";
 
-const includes =
+export const includes =
   (part: string): Route["when"] =>
   (request) =>
     request.url.includes(part);
@@ -85,16 +84,14 @@ export type FakeHelper = {
   api: HelperApi;
   /** Every fetch, in order, including the CSRF priming request. */
   fetches: RecordedFetch[];
-  /** The fetches that went to Voyager (everything but the priming request). */
+  /** The fetches that went to LinkedIn's API (everything but the priming request). */
   voyager: () => RecordedFetch[];
-  paced: { site: string; options: HelperPace }[];
-  tabs: { url: string; options: unknown }[];
-  runs: { target: string | HelperTab; code: string; options: HelperRunOptions | undefined }[];
-  /** Plays `reply` for the next Voyager fetch(es), before the routes. */
+  paced: { site: string; options: { gapMs: number; jitter?: number; maxPerHour?: number } }[];
+  /** Calls of `tab`, `run` or `screenshot`: the plugin must make none. */
+  forbidden: string[];
+  /** Plays `reply` for the next non-priming fetch(es), before the routes. */
   queue: (reply: FakeReply, times?: number) => void;
   setStatus: (status: Partial<HelperStatus>) => void;
-  /** Answers `run`: what a page's code returns; throw to play a failing page. */
-  onRun: (handler: (target: string | HelperTab, code: string) => unknown) => void;
 };
 
 function resultOf(
@@ -102,13 +99,14 @@ function resultOf(
   request: HelperRequest,
   options: HelperFetchOptions | undefined,
 ): HelperFetchResult {
-  if ("state" in reply) return { state: "unknown" };
+  if ("state" in reply) return { state: "unknown", commandId: "fake-command" };
   if ("throws" in reply) throw new Error(reply.throws);
   const body = reply.body ?? "";
   const wantsCookie = options?.cookies?.includes("JSESSIONID") === true;
-  const cookies = reply.cookies ?? (wantsCookie ? { JSESSIONID: `"${FAKE_CSRF}"` } : undefined);
+  const cookies = reply.cookies ?? (wantsCookie ? { JSESSIONID: FAKE_JSESSIONID } : undefined);
   return {
     status: reply.status ?? 200,
+    statusText: "",
     headers: {},
     url: reply.url ?? request.url,
     body: typeof body === "string" ? body : JSON.stringify(body),
@@ -126,23 +124,22 @@ export function fakeHelper(
     browser: "Chrome 154",
     ...init.status,
   };
-  const listeners = new Set<(status: HelperStatus) => void>();
+  let listener: ((status: HelperStatus) => void) | null = null;
   const queued: FakeReply[] = [];
   const fetches: RecordedFetch[] = [];
   const paced: FakeHelper["paced"] = [];
-  const tabs: FakeHelper["tabs"] = [];
-  const runs: FakeHelper["runs"] = [];
-  let runHandler: (target: string | HelperTab, code: string) => unknown = () => {
-    throw new Error("no-user-scripts");
+  const forbidden: string[] = [];
+  const refuse = (what: string) => async () => {
+    forbidden.push(what);
+    throw new Error(`${what} is not for this plugin`);
   };
 
-  const api: HelperApi = {
+  const api = {
     status: () => status,
-    onStatus: (callback) => {
-      listeners.add(callback);
-      return () => void listeners.delete(callback);
+    onStatus: (callback: (status: HelperStatus) => void) => {
+      listener = callback;
     },
-    async fetch(request, options) {
+    async fetch(request: HelperRequest, options?: HelperFetchOptions) {
       fetches.push({ request, options });
       const queuedReply = request.url === PRIME_URL ? undefined : queued.shift();
       const route = routes.find((each) => each.when(request));
@@ -150,34 +147,24 @@ export function fakeHelper(
         queuedReply ?? (typeof route?.reply === "function" ? route.reply(request) : route?.reply);
       return resultOf(reply ?? { status: 404, body: "no route" }, request, options);
     },
-    async tab(url, options) {
-      tabs.push({ url, options });
-      return { tabId: tabs.length };
-    },
-    async run(target, code, options) {
-      runs.push({ target, code, options });
-      return { value: runHandler(target, code) };
-    },
-    async screenshot() {
-      return { pngBase64: "", width: 0, height: 0 };
-    },
-    pace: (site, options) => void paced.push({ site, options }),
-  };
+    pace: (site: string, options: FakeHelper["paced"][number]["options"]) =>
+      void paced.push({ site, options }),
+    tab: refuse("tab"),
+    run: refuse("run"),
+    screenshot: refuse("screenshot"),
+    lookup: () => null,
+  } satisfies HelperApi & Record<string, unknown>;
 
   return {
     api,
     fetches,
     voyager: () => fetches.filter((each) => each.request.url !== PRIME_URL),
     paced,
-    tabs,
-    runs,
+    forbidden,
     queue: (reply, times = 1) => void queued.push(...Array.from({ length: times }, () => reply)),
     setStatus: (change) => {
       status = { ...status, ...change };
-      for (const listener of listeners) listener(status);
-    },
-    onRun: (handler) => {
-      runHandler = handler;
+      listener?.(status);
     },
   };
 }

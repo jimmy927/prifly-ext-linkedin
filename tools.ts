@@ -1,16 +1,21 @@
 /**
- * The six MCP tools a session sees as `mcp__prifly__linkedin_*`. Five read;
- * `linkedin_send_message` (send-tool.ts) only proposes a draft. Every tool
- * refuses with a clear line while the Helper is not connected or the session
- * is dead, and answers a LinkedIn failure as a line, never as an exception.
+ * The MCP tools a session sees as `mcp__prifly__linkedin_*`. This file has
+ * the reads of the inbox and of people; `network-tools.ts`,
+ * `feed-tools.ts`, `send-tool.ts` and `api-tool.ts` the rest. Reads run at
+ * once; every write shows the reader a confirm card first. Every tool refuses
+ * with a clear line while the Helper is not connected or the session is
+ * signed out, and answers a LinkedIn failure as a line, never as an exception.
  */
 
 import type { ExtensionTool } from "@prifly/extension-api";
+import { apiTool } from "./api-tool";
 import type { LinkedIn } from "./client";
 import type { Ctx } from "./context";
 import type { Conversation, ProfileCard, SearchPerson } from "./extract";
+import { feedTools } from "./feed-tools";
 import { ago, clip, columnOf, messagesMarkdown, namesOf, stamp, threadUrl } from "./format";
 import { cachedConversations, findCached } from "./inbox";
+import { networkTools } from "./network-tools";
 import { profileOf, profileUrl } from "./profiles";
 import { sendTool } from "./send-tool";
 import { type ToolArgs, text, tool, whole } from "./tool-kit";
@@ -38,11 +43,13 @@ function me(ctx: Ctx): ExtensionTool {
     {
       name: "linkedin_me",
       description:
-        "Who is signed in to LinkedIn in the reader's browser (name, headline, profile url) and whether the session is alive.",
+        "Who is signed in to LinkedIn in the reader's browser (name, headline, profile url) and whether the session is alive. After the reader signed in again, this is the check that lets the other tools run.",
       properties: {},
+      whileSignedOut: true,
     },
     async (client) => {
-      const who = await client.me();
+      const signedOut = client.blocked()?.reason === "dead";
+      const who = signedOut ? await client.recover() : await client.me();
       if (!who.ok) return who.message;
       const m = who.value;
       return `Signed in to LinkedIn as ${m.name}${m.headline === "" ? "" : ` — ${m.headline}`}.\nProfile: ${profileUrl(m.vanity)}\nSession: alive.`;
@@ -148,29 +155,46 @@ function cardMarkdown(card: ProfileCard): string {
     ...(card.about === "" ? [] : ["## About", card.about]),
     ...list("Experience", card.experience),
     ...list("Education", card.education),
-    card.source === "page" ? "(Read from the rendered profile page.)" : "",
   ]
     .filter((line) => line !== "")
     .join("\n");
 }
 
-function profile(ctx: Ctx): ExtensionTool {
+function contactMarkdown(card: ProfileCard): string {
+  const contact = card.contact ?? { email: "", phones: [], websites: [] };
+  const lines = [
+    contact.email === "" ? "" : `Email: ${contact.email}`,
+    ...contact.phones.map((phone) => `Phone: ${phone}`),
+    ...contact.websites.map((site) => `Website: ${site}`),
+  ].filter((line) => line !== "");
+  const head = `# Contact info of ${card.name}\n${profileUrl(card.vanity)}`;
+  return lines.length === 0
+    ? `${head}\n${card.name} shares no email, phone or website with you.`
+    : `${head}\n${lines.join("\n")}`;
+}
+
+/** `linkedin_profile` and `linkedin_contact_info`: one read, kept 7 days, shown two ways. */
+function profile(
+  ctx: Ctx,
+  name: string,
+  description: string,
+  show: (card: ProfileCard) => string,
+): ExtensionTool {
   return tool(
     ctx,
     {
-      name: "linkedin_profile",
-      description:
-        "The main card of one LinkedIn profile (headline, location, about, experience, education), by profile url or vanity name. Counts against a daily limit; each person is kept for 7 days. One profile at a time, only when the reader asked.",
+      name,
+      description,
       properties: {
         url: { type: "string", description: "A linkedin.com/in/… url, or the vanity name." },
       },
       required: ["url"],
     },
     async (client, args) => {
-      const target = text(args, "url") || text(args, "vanity");
+      const target = text(args, "url");
       if (target === "") return "Say which profile (url).";
       const read = await profileOf(ctx, client, target);
-      return read.ok ? cardMarkdown(read.card) : read.message;
+      return read.ok ? show(read.card) : read.message;
     },
   );
 }
@@ -205,8 +229,22 @@ export function makeTools(ctx: Ctx): ExtensionTool[] {
       },
       (client, args) => readThread(ctx, client, args),
     ),
-    search(ctx),
-    profile(ctx),
     sendTool(ctx),
+    search(ctx),
+    profile(
+      ctx,
+      "linkedin_profile",
+      "The main card of one LinkedIn profile (headline, location, about, experience, education), by profile url or vanity name. Counts against a daily limit; each person is kept for 7 days. One profile at a time, only when the reader asked.",
+      cardMarkdown,
+    ),
+    profile(
+      ctx,
+      "linkedin_contact_info",
+      "The email, phone numbers and websites one LinkedIn member shares with the reader, by profile url or vanity name. The same read as linkedin_profile (kept 7 days, daily limit).",
+      contactMarkdown,
+    ),
+    ...networkTools(ctx),
+    ...feedTools(ctx),
+    apiTool(ctx),
   ];
 }
