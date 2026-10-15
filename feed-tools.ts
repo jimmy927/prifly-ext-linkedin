@@ -116,14 +116,14 @@ function postFrom(
   return { ok: true, post: { text: body, visibility, image: read.image }, path };
 }
 
-/** The confirm card: the exact text, who sees it and the image. */
+/** The confirm card: the exact text, who sees it and whether an image goes with it. */
 function postCard(post: NewPost, path: string): ConfirmSpec {
   const audience = post.visibility === "ANYONE" ? "anyone on LinkedIn" : "your connections";
-  const image = post.image === undefined ? "(none)" : `${path} (${post.image.size} bytes)`;
   return {
     title: "Publish a LinkedIn post",
-    summary: `Post to ${audience}${post.image === undefined ? "" : ", with one image"}: “${clip(post.text, 120)}”`,
-    details: `Visible to: ${audience}\nImage: ${image}\n\n${post.text}`,
+    summary: `Publish a LinkedIn post for ${audience}${post.image === undefined ? "" : ", with one image"}.`,
+    content: `${post.text}\n\nVisible to: ${audience}\nImage: ${post.image === undefined ? "none" : "one image attached"}`,
+    details: post.image === undefined ? "No image." : `Image: ${path} (${post.image.size} bytes)`,
   };
 }
 

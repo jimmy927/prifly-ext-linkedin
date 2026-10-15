@@ -78,6 +78,15 @@ export function apiRecipe(
   return { ok: true, recipe: recipe(kind, method, where.url, body, headersOf(args)) };
 }
 
+/** The body as the card's Details show it: JSON indented, anything else as given. */
+function prettyBody(body: string): string {
+  try {
+    return JSON.stringify(JSON.parse(body), null, 2);
+  } catch {
+    return body;
+  }
+}
+
 function describe(made: Recipe): string {
   const headers = Object.entries(made.headers).map(([name, value]) => `${name}: ${value}`);
   return [
@@ -85,8 +94,30 @@ function describe(made: Recipe): string {
     ...headers,
     "csrf-token: (from the JSESSIONID cookie)",
     "",
-    made.body ?? "(no body)",
+    made.body === undefined ? "(no body)" : prettyBody(made.body),
   ].join("\n");
+}
+
+/** The address without LinkedIn's API prefix, for the card's one sentence. */
+function shortPath(url: string): string {
+  const path = new URL(url).pathname;
+  return path.startsWith("/voyager/api") ? path.slice("/voyager/api".length) || "/" : path;
+}
+
+/** What the call does in plain words, as far as its method and body tell. */
+function plainEffect(made: Recipe): string {
+  if (made.method === "DELETE") return "Deletes whatever that address names on your account.";
+  if (made.body === undefined) return "Sends no data along with it.";
+  try {
+    const parsed: unknown = JSON.parse(made.body);
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      const fields = Object.keys(parsed);
+      if (fields.length > 0) return `Sends data with these fields: ${fields.join(", ")}.`;
+    }
+  } catch {
+    // Not JSON: the body is shown under Details as it is.
+  }
+  return "Sends data along with it; Details has exactly what.";
 }
 
 export function apiTool(ctx: Ctx): ExtensionTool {
@@ -134,7 +165,8 @@ async function askWrite(ctx: Ctx, client: LinkedIn, made: Recipe): Promise<strin
   if (early !== null) return `Not done: ${early.message}`;
   const ok = await confirmed(ctx, {
     title: "Make a LinkedIn API call",
-    summary: `${made.method} ${new URL(made.url).pathname} on your LinkedIn account`,
+    summary: `Send a ${made.method} to LinkedIn's ${shortPath(made.url)} on your account.`,
+    content: plainEffect(made),
     details: describe(made),
   });
   if (!ok) return CANCELLED;

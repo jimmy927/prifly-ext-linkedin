@@ -14,12 +14,13 @@ test("the confirm card shows the exact text, the recipient and the last three me
   expect(r.fake.confirms).toHaveLength(1);
   const [card] = r.fake.confirms;
   expect(card?.title).toBe("Send a LinkedIn message");
-  expect(card?.summary).toBe(`Send to Sofia Okafor 0017 on LinkedIn: “${DRAFT}”`);
-  const details = card?.details ?? "";
-  expect(details).toStartWith(
-    `To: Sofia Okafor 0017\n\n${DRAFT}\n\n--- Earlier in the conversation ---\n`,
+  expect(card?.summary).toBe("Send a LinkedIn message to Sofia Okafor 0017.");
+  const content = card?.content ?? "";
+  expect(content).toStartWith(
+    `To: Sofia Okafor 0017\n\n${DRAFT}\n\nEarlier in the conversation:\n`,
   );
-  const earlier = details.split("--- Earlier in the conversation ---\n")[1]?.split("\n") ?? [];
+  expect(card?.details).toBe(`Thread: ${THREAD}`);
+  const earlier = content.split("Earlier in the conversation:\n")[1]?.split("\n") ?? [];
   expect(earlier).toHaveLength(3);
   expect(earlier[0]).toStartWith("You (2025-01-31 12:53): Are you free for a short call");
   expect(out).toBe(`Sent to Sofia Okafor 0017 on LinkedIn:\n\n${DRAFT}`);

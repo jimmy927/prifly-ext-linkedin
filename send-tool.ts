@@ -19,6 +19,11 @@ export { CANCELLED };
 type Target = { send: Pick<SendArgs, "thread" | "profileUrn">; name: string; context: string };
 type Resolved = { ok: true; target: Target } | { ok: false; message: string };
 
+/** The ids a message goes to, for the card's Details. */
+function targetIds(send: Target["send"]): string {
+  return send.thread === undefined ? `Profile: ${send.profileUrn}` : `Thread: ${send.thread}`;
+}
+
 /** The last three messages, for the card. */
 function lastThree(messages: Message[]): string {
   return messages
@@ -90,8 +95,9 @@ export function sendTool(ctx: Ctx): ExtensionTool {
       if (refused !== null) return `Not sent: ${refused.message}`;
       const ok = await confirmed(ctx, {
         title: "Send a LinkedIn message",
-        summary: `Send to ${name} on LinkedIn: “${clip(draft, 120)}”`,
-        details: `To: ${name}\n\n${draft}\n\n--- Earlier in the conversation ---\n${context}`,
+        summary: `Send a LinkedIn message to ${name}.`,
+        content: `To: ${name}\n\n${draft}\n\nEarlier in the conversation:\n${context}`,
+        details: targetIds(send),
       });
       if (!ok) return CANCELLED;
       const sent = await client.send({ ...send, text: draft });

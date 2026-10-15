@@ -78,8 +78,9 @@ async function invitee(
 function invitationCard(card: ProfileCard, note: string): ConfirmSpec {
   return {
     title: "Send a LinkedIn invitation",
-    summary: `Invite ${card.name} to connect${note === "" ? ", with no note" : `: “${note}”`}`,
-    details: `To: ${card.name} (${profileUrl(card.vanity)})\n${card.headline}\n\nNote:\n${note === "" ? "(none)" : note}`,
+    summary: `Send a LinkedIn invitation to ${card.name}.`,
+    content: `To: ${card.name}\n${card.headline}\n\nNote:\n${note === "" ? "(none)" : note}`,
+    details: `Profile: ${profileUrl(card.vanity)}\nUrn: ${card.urn}`,
   };
 }
 

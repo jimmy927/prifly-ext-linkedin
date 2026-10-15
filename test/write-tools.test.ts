@@ -51,6 +51,8 @@ type WriteCase = {
   tool: string;
   args: Record<string, unknown>;
   isWrite: (f: RecordedFetch) => boolean;
+  /** What the reader must read on the card, in its content. */
+  human: string[];
 };
 
 const CASES: WriteCase[] = [
@@ -58,21 +60,25 @@ const CASES: WriteCase[] = [
     tool: "linkedin_send_message",
     args: { thread: THREAD, text: "Thursday works." },
     isWrite: (f) => f.request.url.includes("action=createMessage"),
+    human: ["Sofia Okafor 0017", "Thursday works."],
   },
   {
     tool: "linkedin_send_invitation",
     args: { profileUrl: "https://www.linkedin.com/in/elin-sjoberg-demo/", note: "Hi Elin" },
     isWrite: (f) => f.request.url.includes("verifyQuotaAndCreateV2"),
+    human: ["Elin Sjöberg", "Hi Elin"],
   },
   {
     tool: "linkedin_create_post",
     args: { text: "Hello LinkedIn", imagePath: IMAGE },
     isWrite: (f) => f.request.method !== "GET",
+    human: ["Hello LinkedIn", "one image attached"],
   },
   {
     tool: "linkedin_api",
     args: { method: "POST", path: "/voyager/api/someAction?action=go", body: { a: 1 } },
     isWrite: (f) => f.request.url.includes("someAction"),
+    human: ["Sends data with these fields: a."],
   },
 ];
 
@@ -83,6 +89,17 @@ function rigFor(confirm: boolean | ((spec: ConfirmSpec) => boolean)) {
 }
 
 for (const each of CASES) {
+  test(`${each.tool}: the card reads as one plain sentence, the human text in content, ids and JSON only in details`, async () => {
+    const r = rigFor(true);
+    await r.tool(each.tool, each.args);
+    const [card] = r.fake.confirms;
+    const shown = `${card?.summary}\n${card?.content}`;
+    expect(card?.summary).toMatch(/^[^\n]+\.$/);
+    for (const part of each.human) expect(card?.content).toContain(part);
+    expect(shown).not.toMatch(/https?:\/\/|urn:li:|[{}[\]]|2-FakeBlob/);
+    expect(card?.details ?? "").not.toBe("");
+  });
+
   test(`${each.tool}: a cancelled card answers "Not done: you cancelled" and makes no write`, async () => {
     const r = rigFor(false);
     expect(await r.tool(each.tool, each.args)).toBe("Not done: you cancelled");
@@ -113,11 +130,10 @@ test("the post card shows the exact text, the image and the audience; the post c
   });
   expect(r.fake.confirms[0]).toMatchObject({
     title: "Publish a LinkedIn post",
-    summary: "Post to your connections, with one image: “Hello LinkedIn”",
+    summary: "Publish a LinkedIn post for your connections, with one image.",
+    content: "Hello LinkedIn\n\nVisible to: your connections\nImage: one image attached",
+    details: `Image: ${IMAGE} (8 bytes)`,
   });
-  expect(r.fake.confirms[0]?.details).toBe(
-    `Visible to: your connections\nImage: ${IMAGE} (8 bytes)\n\nHello LinkedIn`,
-  );
   const put = r.helper.fetches.find((f) => f.request.method === "PUT");
   expect(put?.request.headers?.["media-type-family"]).toBe("STILLIMAGE");
   expect(Buffer.from(put?.request.bodyBase64 ?? "", "base64")).toEqual(
@@ -140,8 +156,11 @@ test("the invitation card names the person and the exact note; the request is OD
     profileUrl: "https://www.linkedin.com/in/elin-sjoberg-demo/",
     note: "Hi Elin",
   });
-  expect(r.fake.confirms[0]?.summary).toBe("Invite Elin Sjöberg to connect: “Hi Elin”");
-  expect(r.fake.confirms[0]?.details).toContain("Note:\nHi Elin");
+  expect(r.fake.confirms[0]?.summary).toBe("Send a LinkedIn invitation to Elin Sjöberg.");
+  expect(r.fake.confirms[0]?.content).toContain("Note:\nHi Elin");
+  expect(r.fake.confirms[0]?.details).toContain(
+    "Profile: https://www.linkedin.com/in/elin-sjoberg-demo/",
+  );
   const sent = r.helper.fetches.find((f) => f.request.url.includes("verifyQuotaAndCreateV2"));
   expect(JSON.parse(sent?.request.body ?? "{}")).toEqual({
     invitee: {
@@ -150,6 +169,24 @@ test("the invitation card names the person and the exact note; the request is OD
     customMessage: "Hi Elin",
   });
   expect(out).toBe("Invitation sent to Elin Sjöberg with the note:\n\nHi Elin");
+});
+
+test("a post without an image says so on the card", async () => {
+  const r = rigFor(true);
+  await r.tool("linkedin_create_post", { text: "Just words" });
+  expect(r.fake.confirms[0]).toMatchObject({
+    summary: "Publish a LinkedIn post for anyone on LinkedIn.",
+    content: "Just words\n\nVisible to: anyone on LinkedIn\nImage: none",
+    details: "No image.",
+  });
+});
+
+test("an invitation without a note says so on the card", async () => {
+  const r = rigFor(true);
+  await r.tool("linkedin_send_invitation", {
+    profileUrl: "https://www.linkedin.com/in/elin-sjoberg-demo/",
+  });
+  expect(r.fake.confirms[0]?.content).toEndWith("Note:\n(none)");
 });
 
 test("an invitation note over 200 characters is refused before any card", async () => {

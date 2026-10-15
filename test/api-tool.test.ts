@@ -73,11 +73,26 @@ test("a csrf-token given by the session is replaced by the one from the cookie",
   expect(sent?.request.referer).toBe("https://www.linkedin.com/");
 });
 
-test("a write through linkedin_api shows the exact request on the card and counts against the day", async () => {
+test("a write through linkedin_api says in one sentence what it does; the exact request is in details and counts against the day", async () => {
   const r = extRig();
   await r.tool("linkedin_api", { method: "DELETE", path: "/voyager/api/thing/1" });
+  expect(r.fake.confirms[0]?.summary).toBe("Send a DELETE to LinkedIn's /thing/1 on your account.");
+  expect(r.fake.confirms[0]?.content).toBe("Deletes whatever that address names on your account.");
   expect(r.fake.confirms[0]?.details).toStartWith(
     "DELETE https://www.linkedin.com/voyager/api/thing/1\n",
   );
   expect(r.ctx.store.read("ledger").counts.write).toBe(1);
+});
+
+test("a JSON body is described by its fields in content and pretty-printed only in details", async () => {
+  const r = extRig();
+  await r.tool("linkedin_api", {
+    method: "POST",
+    path: "/voyager/api/thing",
+    body: { title: "Hi", count: 2 },
+  });
+  const [card] = r.fake.confirms;
+  expect(card?.content).toBe("Sends data with these fields: title, count.");
+  expect(card?.details).toEndWith('{\n  "title": "Hi",\n  "count": 2\n}');
+  expect(`${card?.summary}${card?.content}`).not.toMatch(/[{}"]/);
 });
