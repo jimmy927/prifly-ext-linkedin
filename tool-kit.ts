@@ -33,6 +33,33 @@ export async function confirmed(ctx: Ctx, spec: ConfirmSpec): Promise<boolean> {
   return ctx.api.confirm(spec);
 }
 
+/** prifly's `api.confirmEdit` (feature "confirm-edit"), not yet in the published package types. */
+type EditableConfirm = (spec: ConfirmSpec & { content: string }) => Promise<string | null>;
+
+function confirmEditOf(ctx: Ctx): EditableConfirm | null {
+  const api = ctx.api as Ctx["api"] & { confirmEdit?: EditableConfirm };
+  if (api.confirmEdit === undefined) return null;
+  if (api.features !== undefined && !api.features.includes("confirm-edit")) return null;
+  return api.confirmEdit.bind(api);
+}
+
+/**
+ * Asks the reader on a card whose `content` they may edit. Resolves with the
+ * text as they left it, or null when they cancelled. A prifly without
+ * "confirm-edit" gets `plain`, today's read-only card, and a Confirm there
+ * returns `content` unchanged.
+ */
+export async function confirmedText(
+  ctx: Ctx,
+  plain: ConfirmSpec,
+  editable: Omit<ConfirmSpec, "content">,
+  content: string,
+): Promise<string | null> {
+  const edit = confirmEditOf(ctx);
+  if (edit === null) return (await confirmed(ctx, plain)) ? content : null;
+  return edit({ ...editable, content });
+}
+
 /**
  * A tool whose `run` is given a client that may be used: with the Helper not
  * connected or the session dead or paused it answers with the reason instead

@@ -17,7 +17,7 @@ import {
   notifications,
 } from "./posts";
 import type { Visibility } from "./recipes-feed";
-import { CANCELLED, confirmed, type ToolArgs, text, tool, whole } from "./tool-kit";
+import { CANCELLED, confirmedText, type ToolArgs, text, tool, whole } from "./tool-kit";
 
 /** LinkedIn's own limit for a feed image is larger; this keeps one upload reasonable. */
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -73,7 +73,7 @@ function createPostTool(ctx: Ctx): ExtensionTool {
     {
       name: "linkedin_create_post",
       description:
-        "Publish a post on the reader's LinkedIn, as text with at most one image. The reader is first shown the exact text, the image and who will see it on a confirm card; nothing is posted unless they confirm. Limited to a few a day.",
+        "Publish a post on the reader's LinkedIn, as text with at most one image. The reader is first shown the exact text, the image and who will see it on a confirm card, where they may edit the text; nothing is posted unless they confirm, and what they confirm is what goes out. Limited to a few a day.",
       properties: {
         text: { type: "string", description: "The post, exactly as it should appear." },
         imagePath: {
@@ -93,12 +93,27 @@ function createPostTool(ctx: Ctx): ExtensionTool {
       if (!asked.ok) return `Not posted: ${asked.message}`;
       const early = client.refusal("post");
       if (early !== null) return `Not posted: ${early.message}`;
-      if (!(await confirmed(ctx, postCard(asked.post, asked.path)))) return CANCELLED;
-      const post = await createPost(client, asked.post);
+      const answered = await confirmedText(
+        ctx,
+        postCard(asked.post, asked.path),
+        editablePostCard(asked.post, asked.path),
+        asked.post.text,
+      );
+      if (answered === null) return CANCELLED;
+      const final = answered.trim();
+      if (final === "") return "Not posted: you emptied the text, so there is nothing to post.";
+      const post = await createPost(client, { ...asked.post, text: final });
       if (!post.ok) return post.reason === "unknown" ? post.message : `Not posted: ${post.message}`;
-      return `Posted on LinkedIn${post.value === "" ? "" : ` (${post.value})`}:\n\n${asked.post.text}`;
+      return postedAnswer(post.value, asked.post.text, final);
     },
   );
+}
+
+/** What a published post answers: the text, and that the reader changed it when they did. */
+function postedAnswer(urn: string, draft: string, final: string): string {
+  const ref = urn === "" ? "" : ` (${urn})`;
+  if (final === draft) return `Posted on LinkedIn${ref}:\n\n${final}`;
+  return `Posted on LinkedIn${ref}. The reader edited the text on the card; this is what went out:\n\n${final}`;
 }
 
 /** The post the arguments describe, its image read, or why not. */
@@ -125,6 +140,12 @@ function postCard(post: NewPost, path: string): ConfirmSpec {
     content: `${post.text}\n\nVisible to: ${audience}\nImage: ${post.image === undefined ? "none" : "one image attached"}`,
     details: post.image === undefined ? "No image." : `Image: ${path} (${post.image.size} bytes)`,
   };
+}
+
+/** The same card with the post text left to the reader to edit; audience and image stay in the summary and details. */
+function editablePostCard(post: NewPost, path: string): Omit<ConfirmSpec, "content"> {
+  const { content: _shownAsText, ...rest } = postCard(post, path);
+  return rest;
 }
 
 export function feedTools(ctx: Ctx): ExtensionTool[] {

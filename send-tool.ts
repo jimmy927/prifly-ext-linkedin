@@ -12,7 +12,7 @@ import type { Message } from "./extract";
 import { clip, namesOf, stamp } from "./format";
 import { conversationOf, messagesOf } from "./inbox";
 import { profileOf } from "./profiles";
-import { CANCELLED, confirmed, text, tool } from "./tool-kit";
+import { CANCELLED, confirmedText, text, tool } from "./tool-kit";
 
 export { CANCELLED };
 
@@ -77,7 +77,7 @@ export function sendTool(ctx: Ctx): ExtensionTool {
     {
       name: "linkedin_send_message",
       description:
-        "Send a LinkedIn message. The reader is first shown the exact text and the recipient on a confirm card; nothing is sent unless they confirm. Reply in a thread with `thread`, or start a conversation with `profileUrl`. The same text to the same person is refused for 12 hours.",
+        "Send a LinkedIn message. The reader is first shown the exact text and the recipient on a confirm card, where they may edit the text; nothing is sent unless they confirm, and what they confirm is what goes out. Reply in a thread with `thread`, or start a conversation with `profileUrl`. The same text to the same person is refused for 12 hours.",
       properties: {
         thread: { type: "string", description: "The thread id from linkedin_my_conversations." },
         profileUrl: { type: "string", description: "A linkedin.com/in/… url, to message first." },
@@ -93,16 +93,36 @@ export function sendTool(ctx: Ctx): ExtensionTool {
       const { send, name, context } = resolved.target;
       const refused = client.sendRefusal({ ...send, text: draft });
       if (refused !== null) return `Not sent: ${refused.message}`;
-      const ok = await confirmed(ctx, {
-        title: "Send a LinkedIn message",
-        summary: `Send a LinkedIn message to ${name}.`,
-        content: `To: ${name}\n\n${draft}\n\nEarlier in the conversation:\n${context}`,
-        details: targetIds(send),
-      });
-      if (!ok) return CANCELLED;
-      const sent = await client.send({ ...send, text: draft });
+      const title = "Send a LinkedIn message";
+      const summary = `Send a LinkedIn message to ${name}.`;
+      const answered = await confirmedText(
+        ctx,
+        {
+          title,
+          summary,
+          content: `To: ${name}\n\n${draft}\n\nEarlier in the conversation:\n${context}`,
+          details: targetIds(send),
+        },
+        {
+          title,
+          summary,
+          details: `${targetIds(send)}\n\nEarlier in the conversation:\n${context}`,
+        },
+        draft,
+      );
+      if (answered === null) return CANCELLED;
+      const final = answered.trim();
+      if (final === "") return "Not sent: you emptied the text, so there is nothing to send.";
+      // `send` runs the guards (12 h duplicate, limits) on the text that goes out: the edited one.
+      const sent = await client.send({ ...send, text: final });
       if (!sent.ok) return sent.reason === "unknown" ? sent.message : `Not sent: ${sent.message}`;
-      return `Sent to ${name} on LinkedIn:\n\n${draft}`;
+      return sentAnswer(name, draft, final);
     },
   );
+}
+
+/** What a sent message answers: the text, and that the reader changed it when they did. */
+function sentAnswer(name: string, draft: string, final: string): string {
+  if (final === draft) return `Sent to ${name} on LinkedIn:\n\n${draft}`;
+  return `Sent to ${name} on LinkedIn. The reader edited the text on the card; this is what went out:\n\n${final}`;
 }

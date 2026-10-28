@@ -11,7 +11,7 @@ import { connectionCount, connections, invitations, sendInvitation } from "./net
 import { profileOf, profileUrl } from "./profiles";
 import { CONNECTIONS_PAGE, INVITE_NOTE_MAX } from "./recipes-network";
 import type { Connection } from "./rsc";
-import { CANCELLED, confirmed, text, tool, whole } from "./tool-kit";
+import { CANCELLED, confirmedText, text, tool, whole } from "./tool-kit";
 
 function connectionLine(person: Connection, index: number): string {
   return [
@@ -29,7 +29,7 @@ function sendInvitationTool(ctx: Ctx): ExtensionTool {
     ctx,
     {
       name: "linkedin_send_invitation",
-      description: `Invite one person to connect on LinkedIn, with an optional note (at most ${INVITE_NOTE_MAX} characters). The reader is first shown who and the exact note on a confirm card; nothing is sent unless they confirm. Limited each day.`,
+      description: `Invite one person to connect on LinkedIn, with an optional note (at most ${INVITE_NOTE_MAX} characters). The reader is first shown who and the exact note on a confirm card, where they may edit the note (emptied means no note); nothing is sent unless they confirm, and what they confirm is what goes out. Limited each day.`,
       properties: {
         profileUrl: { type: "string", description: "A linkedin.com/in/… url, or the vanity name." },
         note: {
@@ -44,12 +44,32 @@ function sendInvitationTool(ctx: Ctx): ExtensionTool {
       const found = await invitee(ctx, client, text(args, "profileUrl"), note);
       if (!found.ok) return `Not sent: ${found.message}`;
       const { card, profileId } = found;
-      if (!(await confirmed(ctx, invitationCard(card, note)))) return CANCELLED;
-      const sent = await sendInvitation(client, profileId, note);
+      const answered = await confirmedText(
+        ctx,
+        invitationCard(card, note),
+        editableInvitationCard(card),
+        note,
+      );
+      if (answered === null) return CANCELLED;
+      const final = answered.trim();
+      if (final.length > INVITE_NOTE_MAX) {
+        return `Not sent: the edited note is ${final.length} characters; LinkedIn takes at most ${INVITE_NOTE_MAX}.`;
+      }
+      const sent = await sendInvitation(client, profileId, final);
       if (!sent.ok) return sent.reason === "unknown" ? sent.message : `Not sent: ${sent.message}`;
-      return `Invitation sent to ${card.name}${note === "" ? "." : ` with the note:\n\n${note}`}`;
+      return invitedAnswer(card.name, note, final);
     },
   );
+}
+
+/** What a sent invitation answers: the note, and that the reader changed or emptied it when they did. */
+function invitedAnswer(name: string, note: string, final: string): string {
+  if (final === note)
+    return `Invitation sent to ${name}${note === "" ? "." : ` with the note:\n\n${note}`}`;
+  if (final === "") {
+    return `Invitation sent to ${name}, without a note: the reader emptied the note on the card.`;
+  }
+  return `Invitation sent to ${name}. The reader edited the note on the card; this is what went out:\n\n${final}`;
 }
 
 /** Who the invitation goes to, read before the card, or why it cannot go. */
@@ -81,6 +101,15 @@ function invitationCard(card: ProfileCard, note: string): ConfirmSpec {
     summary: `Send a LinkedIn invitation to ${card.name}.`,
     content: `To: ${card.name}\n${card.headline}\n\nNote:\n${note === "" ? "(none)" : note}`,
     details: `Profile: ${profileUrl(card.vanity)}\nUrn: ${card.urn}`,
+  };
+}
+
+/** The same card with the note left to the reader to edit; who it goes to stays under details. */
+function editableInvitationCard(card: ProfileCard): Omit<ConfirmSpec, "content"> {
+  return {
+    title: "Send a LinkedIn invitation",
+    summary: `Send a LinkedIn invitation to ${card.name}.`,
+    details: `${card.headline}\n\nProfile: ${profileUrl(card.vanity)}\nUrn: ${card.urn}`,
   };
 }
 

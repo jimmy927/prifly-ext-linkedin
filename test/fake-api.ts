@@ -180,9 +180,14 @@ export type FakeApi = {
   sessions: ExtensionSession[];
   /** Every `api.confirm` card, in order. */
   confirms: ConfirmSpec[];
+  /** Every `api.confirmEdit` card, in order. */
+  editConfirms: (ConfirmSpec & { content: string })[];
   /** Every `api.status` line, in order. */
   statuses: string[];
 };
+
+/** How the editable card answers: the text left in it, or null for Cancel. */
+export type EditScript = string | null | ((content: string) => string | null);
 
 /** What a scripted dialog answers: the text it confirms, or null for cancel. */
 export type DialogScript = string | null | ((spec: DialogSpec) => string | null);
@@ -202,6 +207,8 @@ export function fakeApi(
     dialog?: DialogScript;
     /** How `api.confirm` answers. Default: Confirm. */
     confirm?: ConfirmScript;
+    /** Gives the api prifly's `confirmEdit` and the "confirm-edit" feature, answering so. */
+    confirmEdit?: EditScript;
   } = {},
 ): FakeApi {
   let tools: ExtensionTool[] = [];
@@ -214,18 +221,36 @@ export function fakeApi(
     prompts: [],
     sessions: [],
     confirms: [],
+    editConfirms: [],
     statuses: [],
   };
   const script = options.dialog;
   const confirmScript = options.confirm ?? true;
+  const editScript = options.confirmEdit;
   // The extension uses only part of the package's ExtensionHelperApi (see helper.ts).
   const api: Omit<ExtensionApi, "helper"> & { helper?: HelperApi } = {
     ...(options.helper === undefined ? {} : { helper: options.helper }),
-    features: ["settings", "start-session", "session-lookup", "helper", "confirm", "status"],
+    features: [
+      "settings",
+      "start-session",
+      "session-lookup",
+      "helper",
+      "confirm",
+      "status",
+      ...(editScript === undefined ? [] : ["confirm-edit"]),
+    ],
     confirm: async (spec) => {
       fake.confirms.push(spec);
       return typeof confirmScript === "function" ? confirmScript(spec) : confirmScript;
     },
+    ...(editScript === undefined
+      ? {}
+      : {
+          confirmEdit: async (spec: ConfirmSpec & { content: string }) => {
+            fake.editConfirms.push(spec);
+            return typeof editScript === "function" ? editScript(spec.content) : editScript;
+          },
+        }),
     status: (line) => void fake.statuses.push(line),
     ...(options.settings === undefined ? {} : { settings: options.settings }),
     ...(options.connections === undefined ? {} : { connections: options.connections }),

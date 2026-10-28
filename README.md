@@ -31,7 +31,10 @@ password or token to give anyone.
 
 Every write first shows prifly's confirm card with exactly what will go out
 and to whom. Cancel, and the tool answers "Not done: you cancelled" and sends
-nothing. The same message text to the same person is refused for 12 hours.
+nothing. On a prifly with the "confirm-edit" feature the message, invitation
+note or post text is editable on the card and exactly the edited text goes
+out (the answer says it was edited); an emptied message or post, or a note
+over 200 characters, is refused. The same message text to the same person is refused for 12 hours.
 
 Settings → Extensions shows one line for the plugin: "Connected through
 Chrome · 812 connections · 3 unread", or what is missing ("prifly Helper

@@ -8,7 +8,7 @@ import { type Ctx, createCtx } from "../context";
 import type { Conversation, Person } from "../extract";
 import type { HelperStatus } from "../helper";
 import { storeIn } from "../state";
-import { type ConfirmScript, type FakeApi, fakeApi } from "./fake-api";
+import { type ConfirmScript, type EditScript, type FakeApi, fakeApi } from "./fake-api";
 import { type FakeHelper, fakeHelper, type Route } from "./fake-helper";
 import { type Clock, clock } from "./util";
 
@@ -24,6 +24,7 @@ export type ExtRig = {
 export function extRig(
   options: {
     confirm?: ConfirmScript;
+    confirmEdit?: EditScript;
     status?: Partial<HelperStatus>;
     settings?: SettingValues;
     routes?: Route[];
@@ -38,6 +39,7 @@ export function extRig(
     helper: helper.api,
     folder,
     ...(options.confirm === undefined ? {} : { confirm: options.confirm }),
+    ...(options.confirmEdit === undefined ? {} : { confirmEdit: options.confirmEdit }),
     ...(options.settings === undefined ? {} : { settings: options.settings }),
   });
   const time = clock();

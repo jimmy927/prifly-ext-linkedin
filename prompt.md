@@ -13,7 +13,7 @@ Writes show the reader a confirm card with the exact text and recipient, and hap
 - `linkedin_send_invitation`: an invitation to connect, with an optional note of at most 200 characters.
 - `linkedin_create_post`: a post, with at most one image given as an absolute file path. Show the reader the text you plan to post before calling it.
 
-Write the text exactly as it should go out: the card shows it as given. "Not done: you cancelled" means the reader said no: do not try again unless they ask. An answer that says it is unknown whether something was sent means check (the thread, the feed) before trying again; never just repeat a write.
+Write the text exactly as it should go out: the card shows it as given. Where prifly allows it, the reader may edit the message, note or post text on the card; what they confirm is what goes out, and the answer says when they changed it (an invitation note they empty is sent as no note). "Not done: you cancelled" means the reader said no: do not try again unless they ask. An answer that says it is unknown whether something was sent means check (the thread, the feed) before trying again; never just repeat a write.
 
 `linkedin_api` makes any other internal LinkedIn call (`/voyager/api/…` or `/flagship-web/…`) with the reader's session. A GET runs at once; anything else gets a confirm card. Prefer the tools above when one fits.
 
