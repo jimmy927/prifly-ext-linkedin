@@ -22,6 +22,21 @@ import { CANCELLED, confirmedText, type ToolArgs, text, tool, whole } from "./to
 /** LinkedIn's own limit for a feed image is larger; this keeps one upload reasonable. */
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const IMAGE_TYPES = new Set([".jpg", ".jpeg", ".png", ".gif"]);
+const MIME_TYPES: Record<string, string> = {
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".gif": "image/gif",
+};
+
+/**
+ * A confirm card with `images` (drawn on the card), which the published
+ * `@prifly/extension-api` does not declare yet. A prifly that does not know
+ * the field ignores it.
+ */
+type CardSpec = ConfirmSpec & {
+  images?: { mimeType: string; bytes: Uint8Array; name?: string }[];
+};
 
 function updateBlock(update: FeedUpdate, index: number): string {
   const counts = [
@@ -131,19 +146,28 @@ function postFrom(
   return { ok: true, post: { text: body, visibility, image: read.image }, path };
 }
 
-/** The confirm card: the exact text, who sees it and whether an image goes with it. */
-function postCard(post: NewPost, path: string): ConfirmSpec {
+/** The post's image as the card's `images`, from the bytes already read for the upload; nothing for a text-only post. */
+function cardImages(post: NewPost): Pick<CardSpec, "images"> {
+  if (post.image === undefined) return {};
+  const mimeType = MIME_TYPES[extname(post.image.filename).toLowerCase()] ?? "image/png";
+  const bytes = new Uint8Array(Buffer.from(post.image.base64, "base64"));
+  return { images: [{ mimeType, bytes, name: post.image.filename }] };
+}
+
+/** The confirm card: the exact text, who sees it, whether an image goes with it, and the image itself. */
+function postCard(post: NewPost, path: string): CardSpec {
   const audience = post.visibility === "ANYONE" ? "anyone on LinkedIn" : "your connections";
   return {
     title: "Publish a LinkedIn post",
     summary: `Publish a LinkedIn post for ${audience}${post.image === undefined ? "" : ", with one image"}.`,
     content: `${post.text}\n\nVisible to: ${audience}\nImage: ${post.image === undefined ? "none" : "one image attached"}`,
     details: post.image === undefined ? "No image." : `Image: ${path} (${post.image.size} bytes)`,
+    ...cardImages(post),
   };
 }
 
 /** The same card with the post text left to the reader to edit; audience and image stay in the summary and details. */
-function editablePostCard(post: NewPost, path: string): Omit<ConfirmSpec, "content"> {
+function editablePostCard(post: NewPost, path: string): Omit<CardSpec, "content"> {
   const { content: _shownAsText, ...rest } = postCard(post, path);
   return rest;
 }
