@@ -5,6 +5,9 @@
  */
 
 import { expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { extRig } from "./ext-rig";
 import { DEFAULT_ROUTES, includes, type RecordedFetch, type Route } from "./fake-helper";
 import { freshIds } from "./util";
@@ -191,6 +194,27 @@ test("post: without confirmEdit the plain card is used, as today", async () => {
   expect(r.fake.confirms[0]?.content).toBe(
     "Just words\n\nVisible to: anyone on LinkedIn\nImage: none",
   );
+});
+
+type CardImages = { images?: { mimeType: string; bytes: Uint8Array; name?: string }[] };
+
+test("post: the editable card carries the image; a text post, message and invitation carry none", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "linkedin-edit-image-")), "dog.jpg");
+  const bytes = [0xff, 0xd8, 0xff, 9, 8];
+  writeFileSync(path, Buffer.from(bytes));
+  const r = rig((content) => content);
+  await r.tool("linkedin_create_post", { text: "Hello", imagePath: path });
+  const images = (r.fake.editConfirms[0] as CardImages).images;
+  expect(images).toHaveLength(1);
+  expect(images?.[0]?.mimeType).toBe("image/jpeg");
+  expect(images?.[0]?.name).toBe("dog.jpg");
+  expect(Array.from(images?.[0]?.bytes ?? [])).toEqual(bytes);
+  r.time.advance(2 * 60_000);
+  await r.tool("linkedin_create_post", { text: "Just words" });
+  await r.tool("linkedin_send_message", { thread: THREAD, text: "Hi" });
+  await r.tool("linkedin_send_invitation", { profileUrl: PROFILE, note: "Hi Elin" });
+  expect(r.fake.editConfirms).toHaveLength(4);
+  for (const card of r.fake.editConfirms.slice(1)) expect("images" in card).toBe(false);
 });
 
 // linkedin_api keeps the plain card

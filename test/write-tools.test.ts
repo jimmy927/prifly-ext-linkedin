@@ -18,6 +18,8 @@ const THREAD = "2-FakeBlob0001AAAAAAAAAAAAAAAAAAAAAAAA";
 const IMAGE = join(mkdtempSync(join(tmpdir(), "linkedin-image-")), "cat.png");
 writeFileSync(IMAGE, Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]));
 
+type CardImage = { mimeType: string; bytes: Uint8Array; name?: string };
+
 const WRITE_ROUTES: Route[] = [
   {
     when: includes("verifyQuotaAndCreateV2"),
@@ -179,6 +181,28 @@ test("a post without an image says so on the card", async () => {
     content: "Just words\n\nVisible to: anyone on LinkedIn\nImage: none",
     details: "No image.",
   });
+});
+
+test("a post with an image puts that picture on its plain confirm card", async () => {
+  const r = rigFor(true);
+  await r.tool("linkedin_create_post", { text: "Hello", imagePath: IMAGE });
+  const images = (r.fake.confirms[0] as { images?: CardImage[] }).images;
+  expect(images).toHaveLength(1);
+  expect(images?.[0]?.mimeType).toBe("image/png");
+  expect(images?.[0]?.name).toBe("cat.png");
+  expect(Array.from(images?.[0]?.bytes ?? [])).toEqual([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+});
+
+test("a text-only post, a message and an invitation carry no images", async () => {
+  const r = rigFor(true);
+  await r.tool("linkedin_create_post", { text: "Just words" });
+  await r.tool("linkedin_send_message", { thread: THREAD, text: "Hi" });
+  await r.tool("linkedin_send_invitation", {
+    profileUrl: "https://www.linkedin.com/in/elin-sjoberg-demo/",
+    note: "Hi Elin",
+  });
+  expect(r.fake.confirms).toHaveLength(3);
+  for (const card of r.fake.confirms) expect("images" in card).toBe(false);
 });
 
 test("an invitation without a note says so on the card", async () => {
