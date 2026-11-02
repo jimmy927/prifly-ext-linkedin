@@ -1,0 +1,9 @@
+# Files are LF in every checkout, whatever core.autocrlf says: biome's check
+# wants LF, and a Windows checkout with autocrlf=true would otherwise get CRLF.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
