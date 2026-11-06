@@ -7,7 +7,7 @@ import type { ExtensionApi } from "@prifly/extension-api";
 import { type Ctx, createCtx } from "./context";
 import { setupPacing } from "./pace";
 import { type StateStore, storeIn } from "./state";
-import { drawStatus, refreshStatus, STATUS_EVERY_MS } from "./status";
+import { drawStatus } from "./status";
 import { makeTools } from "./tools";
 
 export type Running = { ctx: Ctx; dispose: () => void };
@@ -22,17 +22,13 @@ export function start(
   else setupPacing(helper);
   // Absent on an older prifly: optional, like every part added after the first version.
   api.tools?.register(makeTools(ctx));
-  // The Helper coming back (or being paired) redraws the line, and checks LinkedIn if one is due.
-  helper?.onStatus(() => {
-    void refreshStatus(ctx);
-  });
+  // The Helper coming back (or being paired) only redraws the line: nothing goes to LinkedIn
+  // until a session calls a tool.
+  helper?.onStatus(() => drawStatus(ctx));
   drawStatus(ctx);
-  void refreshStatus(ctx);
-  const timer = setInterval(() => void refreshStatus(ctx), STATUS_EVERY_MS);
   return {
     ctx,
     dispose: () => {
-      clearInterval(timer);
       helper?.onStatus(() => undefined);
     },
   };

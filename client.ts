@@ -164,7 +164,16 @@ export class LinkedIn {
   private judge(result: HelperFetchResult, read: boolean): Result<HelperResponse> {
     const verdict = classify(result);
     record(this.store, verdict, result, this.now());
-    if (verdict === "ok" && isResponse(result)) return { ok: true, value: result };
+    if (verdict === "ok" && isResponse(result)) {
+      // What the status line shows: LinkedIn answered, when, and through which browser.
+      const browser = this.helper.status().browser ?? "";
+      this.store.update("status", (status) => ({
+        ...status,
+        checkedAt: this.now(),
+        ...(browser === "" ? {} : { browser }),
+      }));
+      return { ok: true, value: result };
+    }
     if (verdict === "dead") {
       this.csrf = null;
       this.log("session dead", { status: "status" in result ? result.status : 0 });

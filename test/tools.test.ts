@@ -156,7 +156,10 @@ test("an answer that never arrived is a line, not an exception", async () => {
 
 test("each tool call redraws the status line", async () => {
   const r = extRig();
+  await r.tool("linkedin_me");
   seed(r, [conv("t1", { unread: 1 }), conv("t2")]);
   await r.tool("linkedin_my_conversations");
-  expect(r.fake.statuses.at(-1)).toBe("Connected through Chrome 154 · 1 unread");
+  expect(r.fake.statuses.at(-1)).toMatch(
+    /^Connected through Chrome 154 · 1 unread · checked \d\d:\d\d$/,
+  );
 });

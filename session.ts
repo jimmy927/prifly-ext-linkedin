@@ -6,8 +6,8 @@
  * Dead is deliberately strict: the first sign-out answer stops everything
  * (ODI waited for five in a row, but it acts for a bot, not for a human).
  * A dead session stays dead across restarts until `clearDead` — the client
- * does that after a `/me` check succeeds (`linkedin_me`, or the status line's
- * check every 15 minutes).
+ * does that after a `/me` check succeeds (`linkedin_me`; nothing
+ * retries on a timer).
  */
 
 import type { HelperFetchResult } from "./helper";

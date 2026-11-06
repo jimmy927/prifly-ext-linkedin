@@ -28,8 +28,6 @@ export type Ctx = {
   store: StateStore;
   settings: () => Settings;
   now: () => number;
-  /** When the status line last asked LinkedIn, and the check in flight. */
-  status: { checkedAt: number; running: Promise<void> | null };
 };
 
 function inRange(value: unknown, fallback: number, min: number, max: number): number {
@@ -70,7 +68,7 @@ export function createCtx(
           log: (event, fields) =>
             api.log(event, fields as Record<string, string | number | boolean | null> | undefined),
         });
-  return { api, helper, client, store, settings, now, status: { checkedAt: 0, running: null } };
+  return { api, helper, client, store, settings, now };
 }
 
 /** The Helper's state; a prifly without a Helper counts as one that has none installed. */

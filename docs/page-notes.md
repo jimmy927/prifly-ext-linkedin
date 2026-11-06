@@ -23,8 +23,7 @@ runs. What every call carries:
 
 A 401, 403 or 999, a 200 whose JSON says `status: 403`, or a final url on
 `/login`, `/checkpoint`, `/authwall` or `/uas/` stops every call until a
-`/voyager/api/me` succeeds (`linkedin_me`, or the status line's check every
-15 minutes). A 429 pauses everything for 12 hours.
+`/voyager/api/me` succeeds (`linkedin_me`; nothing retries on a timer). A 429 pauses everything for 12 hours.
 
 ## Where each request comes from
 

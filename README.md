@@ -37,9 +37,12 @@ out (the answer says it was edited); an emptied message or post, or a note
 over 200 characters, is refused. The same message text to the same person is refused for 12 hours.
 
 Settings → Extensions shows one line for the plugin: "Connected through
-Chrome · 812 connections · 3 unread", or what is missing ("prifly Helper
-offline", "Signed out of LinkedIn"). It asks LinkedIn at most every 15
-minutes.
+Chrome · 812 connections · 3 unread · checked 14:02", or what is missing
+("prifly Helper offline", "Signed out of LinkedIn"). It is drawn only from
+what tool calls already read. The plugin never asks LinkedIn in the
+background: no timer, nothing at start-up or when the Helper connects. Until
+a session uses a LinkedIn tool it says "Not checked yet". After a sign-out
+stop, the next `linkedin_me` call brings it back.
 
 ## Staying on the safe side of LinkedIn
 

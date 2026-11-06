@@ -45,8 +45,16 @@ export type QueryIdsFile = {
 
 export type CacheFile = { fetchedAt: number; conversations: Conversation[]; me?: Me };
 
-/** What the status line last read: the connection count, which changes slowly. */
-export type StatusFile = { connections?: number; connectionsAt?: number };
+/**
+ * What tool calls last read, for the status line: when LinkedIn last answered
+ * (`checkedAt`), through which browser, and the connection count.
+ */
+export type StatusFile = {
+  connections?: number;
+  connectionsAt?: number;
+  checkedAt?: number;
+  browser?: string;
+};
 
 /** A thread's latest messages as of `at`, the conversation's `lastAt` then. */
 export type ThreadEntry = { at: number; messages: Message[] };

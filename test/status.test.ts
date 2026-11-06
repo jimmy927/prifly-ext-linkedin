@@ -1,13 +1,22 @@
-import { expect, test } from "bun:test";
-import { refreshStatus, STATUS_EVERY_MS, statusLine } from "../status";
+import { expect, spyOn, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { start } from "../runtime";
+import { storeIn } from "../state";
+import { statusLine } from "../status";
 import { conv, extRig, seed } from "./ext-rig";
-import { DEAD_999, DEFAULT_ROUTES, includes } from "./fake-helper";
+import { fakeApi } from "./fake-api";
+import { DEAD_999, DEFAULT_ROUTES, fakeHelper, includes } from "./fake-helper";
+import { clock } from "./util";
 
 const COUNT = { data: { numConnections: 812 }, included: [] };
 const routes = [
   { when: includes("relationships/connectionsSummary"), reply: { body: COUNT } },
   ...DEFAULT_ROUTES,
 ];
+
+const DAY = 24 * 60 * 60_000;
 
 test("the line says what is missing while the Helper is not connected", () => {
   expect(statusLine(extRig({ status: { state: "offline" } }).ctx)).toBe("prifly Helper offline");
@@ -16,46 +25,98 @@ test("the line says what is missing while the Helper is not connected", () => {
   );
 });
 
-test("connected: the browser, the connections and the unread conversations", async () => {
+test("connected but before any tool call: not checked yet, and no request was made", () => {
   const r = extRig({ routes });
-  expect(statusLine(r.ctx)).toBe("Connected through Chrome 154");
-  await refreshStatus(r.ctx);
+  expect(statusLine(r.ctx)).toBe(
+    "Not checked yet: asks LinkedIn only when a session uses a LinkedIn tool",
+  );
+  expect(r.helper.fetches).toHaveLength(0);
+});
+
+test("a tool call records the browser, the unread count and the time, and redraws the line", async () => {
+  const r = extRig({ routes });
+  await r.tool("linkedin_connection_count");
+  await r.tool("linkedin_my_conversations");
   const unread = r.ctx.store.read("cache").conversations.filter((each) => each.unread > 0).length;
+  const at = r.ctx.store.read("status").checkedAt;
+  expect(at).toBe(r.time.now());
+  const stamp = new Date(r.time.now());
+  const hhmm = `${String(stamp.getHours()).padStart(2, "0")}:${String(stamp.getMinutes()).padStart(2, "0")}`;
   expect(r.fake.statuses.at(-1)).toBe(
-    `Connected through Chrome 154 · 812 connections · ${unread} unread`,
+    `Connected through Chrome 154 · 812 connections · ${unread} unread · checked ${hhmm}`,
   );
 });
 
-test("LinkedIn is asked at most every 15 minutes", async () => {
-  const r = extRig({ routes });
-  await refreshStatus(r.ctx);
-  const calls = r.helper.fetches.length;
-  r.time.advance(STATUS_EVERY_MS - 1);
-  await refreshStatus(r.ctx);
-  expect(r.helper.fetches).toHaveLength(calls);
-  r.time.advance(1);
-  await refreshStatus(r.ctx);
-  // The inbox again; the connection count only once a day.
-  const later = r.helper.fetches.slice(calls).map((f) => f.request.url);
-  expect(later.some((url) => url.includes("messengerConversations"))).toBe(true);
-  expect(later.some((url) => url.includes("connectionsSummary"))).toBe(false);
-});
-
-test("a fresh inbox read by a tool is not read again for the line", async () => {
+test("a seeded inbox and count show without any request", () => {
   const r = extRig({ routes });
   seed(r, [conv("t1", { unread: 2 })]);
-  r.ctx.store.write("status", { connections: 5, connectionsAt: r.time.now() });
-  await refreshStatus(r.ctx);
+  r.ctx.store.write("status", {
+    connections: 5,
+    connectionsAt: r.time.now(),
+    checkedAt: r.time.now(),
+    browser: "Chrome 154",
+  });
+  expect(statusLine(r.ctx)).toMatch(
+    /^Connected through Chrome 154 · 5 connections · 1 unread · checked \d\d:\d\d$/,
+  );
   expect(r.helper.fetches).toHaveLength(0);
-  expect(r.fake.statuses.at(-1)).toBe("Connected through Chrome 154 · 5 connections · 1 unread");
 });
 
-test("signed out: the line says so, and its check is the one /me that may clear it", async () => {
+test("signed out: a tool call that met the stop shows it, and the next linkedin_me clears it", async () => {
   const r = extRig({ routes });
   r.helper.queue(DEAD_999);
-  await r.ctx.client?.me();
+  await r.tool("linkedin_me");
+  expect(r.fake.statuses.at(-1)).toBe("Signed out of LinkedIn: sign in in your browser");
+  const seen = r.helper.fetches.length;
+  // Time passing does not retry.
+  r.time.advance(DAY);
   expect(statusLine(r.ctx)).toBe("Signed out of LinkedIn: sign in in your browser");
-  await refreshStatus(r.ctx);
-  expect(r.helper.fetches.at(-1)?.request.url).toBe("https://www.linkedin.com/voyager/api/me");
+  expect(r.helper.fetches).toHaveLength(seen);
+  await r.tool("linkedin_me");
   expect(r.ctx.client?.blocked()).toBeNull();
+  expect(r.fake.statuses.at(-1)).toMatch(/^Connected through Chrome 154 .*checked \d\d:\d\d$/);
+});
+
+function activated(state: "connected" | "offline") {
+  const helper = fakeHelper({ status: { state }, routes });
+  const fake = fakeApi({
+    helper: helper.api,
+    folder: mkdtempSync(join(tmpdir(), "linkedin-status-")),
+  });
+  const time = clock();
+  const running = start(fake.api, { now: time.now, store: storeIn(fake.api.folder) });
+  return { helper, fake, time, running };
+}
+
+test("activate sends nothing to LinkedIn and sets no timer", async () => {
+  const interval = spyOn(globalThis, "setInterval");
+  const timeout = spyOn(globalThis, "setTimeout");
+  try {
+    const { helper, fake, running } = activated("connected");
+    expect(interval).not.toHaveBeenCalled();
+    expect(timeout).not.toHaveBeenCalled();
+    expect(helper.fetches).toHaveLength(0);
+    expect(fake.statuses.at(-1)).toBe(
+      "Not checked yet: asks LinkedIn only when a session uses a LinkedIn tool",
+    );
+    running.dispose();
+  } finally {
+    interval.mockRestore();
+    timeout.mockRestore();
+  }
+});
+
+test("over days of fake time, and across Helper reconnects, nothing is fetched", async () => {
+  const { helper, fake, time, running } = activated("connected");
+  for (let day = 0; day < 3; day++) {
+    time.advance(DAY);
+    await Bun.sleep(0);
+    helper.setStatus({ state: "offline" });
+    helper.setStatus({ state: "connected", browser: "Chrome 154" });
+  }
+  expect(helper.fetches).toHaveLength(0);
+  expect(fake.statuses.at(-1)).toBe(
+    "Not checked yet: asks LinkedIn only when a session uses a LinkedIn tool",
+  );
+  running.dispose();
 });
